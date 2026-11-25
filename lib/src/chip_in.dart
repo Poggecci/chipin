@@ -1,0 +1,323 @@
+import 'package:flutter/material.dart';
+import 'package:intl/intl.dart';
+
+import 'app_ui.dart';
+import 'device_picker.dart';
+import 'entry_editor.dart';
+import 'group_navigation.dart';
+import 'group_photo.dart';
+import 'group_reports.dart';
+import 'group_setup.dart';
+import 'group_store.dart';
+import 'group_workspace.dart';
+import 'ledger.dart';
+
+class ChipIn extends StatelessWidget {
+  const ChipIn({super.key, this.store});
+
+  final GroupStore? store;
+
+  @override
+  Widget build(BuildContext context) => MaterialApp(
+    title: 'ChipIn',
+    debugShowCheckedModeBanner: false,
+    theme: chipTheme(),
+    builder: (context, child) => ColoredBox(
+      color: chipBackground,
+      child: Center(
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 540),
+          child: child,
+        ),
+      ),
+    ),
+    home: _Home(store: store),
+  );
+}
+
+enum _GroupChoice { create, join }
+
+enum _SettleChoice { suggested, summary }
+
+enum _PhotoChoice { gallery, camera, delete }
+
+class _Home extends StatefulWidget {
+  const _Home({this.store});
+  final GroupStore? store;
+
+  @override
+  State<_Home> createState() => _HomeState();
+}
+
+class _HomeState extends State<_Home> {
+  late final GroupStore _store = widget.store ?? GroupStore();
+
+  @override
+  void dispose() {
+    if (widget.store == null) _store.dispose();
+    super.dispose();
+  }
+
+  bool _change(VoidCallback update) {
+    try {
+      update();
+      return true;
+    } on StateError catch (error) {
+      if (mounted) chipNotice(context, error.message);
+      return false;
+    } catch (_) {
+      if (mounted) {
+        chipNotice(
+          context,
+          'ChipIn could not save your changes. Check that this browser allows local storage.',
+        );
+      }
+      return false;
+    }
+  }
+
+  bool _save(ExpenseGroup group) => _change(() => _store.put(group));
+
+  Future<void> _newGroup() async {
+    final locale = Localizations.localeOf(context).toString();
+    final currency =
+        _store.active?.currency ??
+        NumberFormat.simpleCurrency(locale: locale).currencyName ??
+        'USD';
+    final group = await createGroup(context, currency);
+    if (group != null && mounted) _save(group);
+  }
+
+  Future<void> _joinGroup() async {
+    await chipPush<void>(context, const JoinPage());
+  }
+
+  Future<void> _chooseGroupAction() async {
+    final choice = await showActions<_GroupChoice>(context, const [
+      (
+        value: _GroupChoice.create,
+        icon: Icons.add_circle_outline,
+        label: 'New group',
+      ),
+      (value: _GroupChoice.join, icon: Icons.login, label: 'Join group'),
+    ]);
+    if (!mounted) return;
+    if (choice == _GroupChoice.create) await _newGroup();
+    if (choice == _GroupChoice.join) await _joinGroup();
+  }
+
+  Future<void> _deleteGroup(ExpenseGroup group) async {
+    final accepted = await chipConfirm(
+      context,
+      title: 'Delete group?',
+      message: 'This action cannot be undone.',
+      action: 'DELETE',
+    );
+    if (accepted && mounted) _change(() => _store.remove(group.id));
+  }
+
+  Future<void> _dispatch(ExpenseGroup group, GroupAction action) async {
+    switch (action) {
+      case GroupAction.expense:
+        await _entry(context, group.id, EntryKind.expense);
+      case GroupAction.payment:
+        await _entry(context, group.id, EntryKind.payment);
+      case GroupAction.person:
+        final people = await chipPush<List<Member>>(
+          context,
+          PeoplePage(existing: group.members),
+        );
+        if (people == null || !mounted) return;
+        final current = _store.byId(group.id);
+        if (current != null) {
+          _save(current.copyWith(members: [...current.members, ...people]));
+        }
+      case GroupAction.settle:
+        await _settle(group);
+      case GroupAction.share:
+        await chipNotice(context, '', title: 'No network connection');
+      case GroupAction.expenditure:
+        await openExpenditure(context, group);
+      case GroupAction.photo:
+        final choice = await showActions<_PhotoChoice>(context, [
+          const (
+            value: _PhotoChoice.gallery,
+            icon: Icons.photo_outlined,
+            label: 'Choose from gallery',
+          ),
+          const (
+            value: _PhotoChoice.camera,
+            icon: Icons.camera_alt_outlined,
+            label: 'Take a photo',
+          ),
+          if (group.photo != null)
+            const (
+              value: _PhotoChoice.delete,
+              icon: Icons.cancel_outlined,
+              label: 'Delete photo',
+            ),
+        ]);
+        if (choice == null || !mounted) return;
+        if (choice == _PhotoChoice.delete) {
+          if (_store.byId(group.id) case final current?) {
+            _save(current.copyWith(removePhoto: true));
+          }
+          return;
+        }
+        try {
+          final file = await pickGroupPhoto(
+            camera: choice == _PhotoChoice.camera,
+          );
+          if (file == null || !mounted) return;
+          final photo = await cropGroupPhoto(context, file);
+          if (photo == null || !mounted) return;
+          final current = _store.byId(group.id);
+          if (current != null) _save(current.copyWith(photo: photo));
+        } catch (_) {
+          if (mounted) await chipNotice(context, 'Could not open the image.');
+        }
+      case GroupAction.rename:
+        final name = await editGroupName(context, group.name);
+        if (name == null || !mounted) return;
+        final current = _store.byId(group.id);
+        if (current != null) _save(current.copyWith(name: name));
+      case GroupAction.currency:
+        final currency = await pickCurrency(
+          context,
+          group.currency,
+          recent: group.entries.reversed.map((entry) => entry.currency),
+        );
+        if (currency == null || currency == group.currency || !mounted) return;
+        final current = _store.byId(group.id);
+        if (current == null) return;
+        final updated = await convertGroupCurrency(context, current, currency);
+        if (updated != null && mounted) _save(updated);
+      case GroupAction.delete:
+        await _deleteGroup(group);
+    }
+  }
+
+  Future<void> _entry(
+    BuildContext routeContext,
+    String groupId,
+    EntryKind kind, {
+    LedgerEntry? entry,
+  }) async {
+    final group = _store.byId(groupId);
+    if (group == null || !routeContext.mounted) return;
+    bool update(LedgerEntry updated) {
+      final current = _store.byId(groupId);
+      if (current == null) return false;
+      if (current.currency != group.currency) {
+        chipNotice(
+          context,
+          'The group currency changed. Reopen the expense and try again.',
+        );
+        return false;
+      }
+      final ids = current.members.map((member) => member.id).toSet();
+      if (!ids.containsAll(updated.paidBy.keys) ||
+          !ids.containsAll(updated.beneficiaries.keys)) {
+        chipNotice(
+          context,
+          'The group members changed. Reopen the expense and try again.',
+        );
+        return false;
+      }
+      return _save(current.withEntry(updated));
+    }
+
+    final updated = await openEntryEditor(
+      routeContext,
+      group: group,
+      kind: kind,
+      existing: entry,
+      onUpdate: entry == null ? null : update,
+      onDelete: entry == null
+          ? null
+          : () {
+              if (_store.byId(groupId) case final current?) {
+                _save(current.withoutEntry(entry.id));
+              }
+            },
+    );
+    if (updated != null && mounted) update(updated);
+  }
+
+  Future<void> _settle(ExpenseGroup group) async {
+    final choice = await showActions<_SettleChoice>(context, const [
+      (
+        value: _SettleChoice.suggested,
+        icon: Icons.compare_arrows,
+        label: 'Suggested payments',
+      ),
+      (
+        value: _SettleChoice.summary,
+        icon: Icons.description_outlined,
+        label: 'Summary',
+      ),
+    ]);
+    if (!mounted) return;
+    switch (choice) {
+      case _SettleChoice.suggested:
+        await openSuggestedPayments(
+          context,
+          store: _store,
+          groupId: group.id,
+          save: _save,
+        );
+      case _SettleChoice.summary:
+        if (_store.byId(group.id) case final current?) {
+          await openGroupSummary(context, current);
+        }
+      case null:
+        break;
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: _store,
+    builder: (context, _) {
+      final group = _store.active;
+      if (_store.loadError case final error?) {
+        return Scaffold(
+          body: Center(
+            child: Padding(
+              padding: const EdgeInsets.all(24),
+              child: Text(error, textAlign: TextAlign.center),
+            ),
+          ),
+        );
+      }
+      if (group == null) {
+        return WelcomePage(onCreate: _newGroup, onJoin: _joinGroup);
+      }
+      return GroupWorkspace(
+        key: ValueKey(group.id),
+        group: group,
+        drawer: GroupsDrawer(
+          store: _store,
+          onSelect: (id) {
+            Navigator.pop(context);
+            _change(() => _store.select(id));
+          },
+          onDelete: _deleteGroup,
+          onReorder: (from, to) => _change(() => _store.reorder(from, to)),
+          onNew: _chooseGroupAction,
+        ),
+        onAction: (action) => _dispatch(group, action),
+        onEntry: (entry) => _entry(context, group.id, entry.kind, entry: entry),
+        onPerson: (person) => openPerson(
+          context,
+          store: _store,
+          groupId: group.id,
+          memberId: person.id,
+          save: _save,
+          onEntry: (context, entry) =>
+              _entry(context, group.id, entry.kind, entry: entry),
+        ),
+      );
+    },
+  );
+}

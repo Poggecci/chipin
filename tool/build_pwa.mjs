@@ -31,10 +31,11 @@ const indexPath = join(outputDirectory, "index.html");
 const index = await readFile(indexPath, "utf8");
 const startupMarker = "<!-- CHIPIN_PWA_STARTUP -->";
 if (!index.includes(startupMarker)) throw new Error("PWA startup marker missing from index.html.");
-await writeFile(indexPath, index.replace(
+const indexHtml = index.replace(
   startupMarker,
   '<script src="pwa_startup.js" defer></script>',
-));
+);
+await writeFile(indexPath, indexHtml);
 await copyFile(join(root, "tool", "pwa_startup.js"), join(outputDirectory, "pwa_startup.js"));
 await bundleFallbackFonts(outputDirectory, join(root, ".dart_tool", "chipin-fonts"));
 
@@ -57,7 +58,9 @@ async function listAssets(directory, prefix = "") {
   return files;
 }
 
-const assets = (await listAssets(outputDirectory)).sort();
+const assets = (await listAssets(outputDirectory))
+  .filter((path) => path !== "index.html")
+  .sort();
 const precache = [];
 for (const path of assets) {
   const bytes = await readFile(join(outputDirectory, path));
@@ -68,10 +71,16 @@ for (const path of assets) {
 
 const worker = await readFile(join(root, "tool", "chipin-sw.js"), "utf8");
 const release = JSON.stringify(precache);
-const version = createHash("sha256").update(release).update(worker).digest("hex").slice(0, 20);
+const version = createHash("sha256")
+  .update(JSON.stringify([indexHtml, release, worker]))
+  .digest("hex")
+  .slice(0, 20);
 await writeFile(join(outputDirectory, "chipin-sw.js"), [
   `const BUILD_VERSION = ${JSON.stringify(version)};`,
   `const PRECACHE_FILES = ${release};`,
+  // Hosts can modify HTML on the way to a browser. Bundle the exact shell
+  // alongside its precache manifest so both come from the same release.
+  `const INDEX_HTML = ${JSON.stringify(indexHtml)};`,
   worker,
 ].join("\n"));
 

@@ -1,8 +1,7 @@
-// The build script prepends the release version and asset integrity manifest.
+// The build script prepends the release version, asset manifest, and HTML shell.
 const SCOPE = new URL(self.registration.scope);
 const CACHE_PREFIX = `chipin:${SCOPE.pathname}:`;
 const CACHE_NAME = `${CACHE_PREFIX}${BUILD_VERSION}`;
-const INDEX_URL = new URL("index.html", SCOPE).href;
 const PRECACHE_URLS = new Set(
   PRECACHE_FILES.map(([path]) => new URL(path, SCOPE).href),
 );
@@ -49,7 +48,9 @@ self.addEventListener("fetch", (event) => {
   if (PRECACHE_URLS.has(url.href)) {
     event.respondWith(fromRelease(url.href, request));
   } else if (request.mode === "navigate") {
-    event.respondWith(fromRelease(INDEX_URL, request));
+    event.respondWith(new Response(INDEX_HTML, {
+      headers: { "Content-Type": "text/html; charset=utf-8" },
+    }));
   }
 });
 

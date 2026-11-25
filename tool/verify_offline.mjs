@@ -118,8 +118,8 @@ browserStopped.then((reason) => {
   outstanding.clear();
 });
 
-async function waitFor(condition, message) {
-  const deadline = Date.now() + 45_000;
+async function waitFor(condition, message, timeout = 45_000) {
+  const deadline = Date.now() + timeout;
   while (Date.now() < deadline) {
     if (await condition()) return;
     await delay(150);
@@ -155,6 +155,7 @@ try {
   await waitFor(
     () => evaluate("Boolean(navigator.serviceWorker.controller)"),
     "The release service worker did not take control of the page.",
+    deployedUrl ? 120_000 : 45_000,
   );
   async function capture(name) {
     if (!screenshots) return;

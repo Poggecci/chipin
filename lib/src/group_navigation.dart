@@ -11,14 +11,16 @@ class GroupsDrawer extends StatefulWidget {
     required this.store,
     required this.onSelect,
     required this.onReorder,
-    required this.onDelete,
+    required this.onArchive,
+    required this.onArchived,
     required this.onNew,
   });
 
   final GroupStore store;
   final ValueChanged<String> onSelect;
   final void Function(int, int) onReorder;
-  final ValueChanged<ExpenseGroup> onDelete;
+  final ValueChanged<ExpenseGroup> onArchive;
+  final VoidCallback onArchived;
   final VoidCallback onNew;
 
   @override
@@ -44,7 +46,7 @@ class _GroupsDrawerState extends State<GroupsDrawer> {
                 Stack(
                   children: [
                     Material(
-                      color: chipOrange,
+                      color: chipAccent,
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.stretch,
                         children: [
@@ -95,8 +97,8 @@ class _GroupsDrawerState extends State<GroupsDrawer> {
                               return Material(
                                 key: ValueKey(group.id),
                                 color: group.id == store.active?.id && !_editing
-                                    ? const Color(0xFFFFA536)
-                                    : chipOrange,
+                                    ? chipAccentSelected
+                                    : chipAccent,
                                 child: InkWell(
                                   onTap: _editing
                                       ? null
@@ -136,14 +138,14 @@ class _GroupsDrawerState extends State<GroupsDrawer> {
                                           ),
                                           if (_editing) ...[
                                             IconButton(
-                                              tooltip: 'Delete ${group.name}',
+                                              tooltip: 'Archive ${group.name}',
                                               icon: const Icon(
-                                                Icons.delete,
+                                                Icons.archive_outlined,
                                                 size: 19,
                                                 color: Colors.white,
                                               ),
                                               onPressed: () =>
-                                                  widget.onDelete(group),
+                                                  widget.onArchive(group),
                                             ),
                                             ReorderableDragStartListener(
                                               index: index,
@@ -187,12 +189,21 @@ class _GroupsDrawerState extends State<GroupsDrawer> {
                             onPressed: widget.onNew,
                             elevation: 3,
                             backgroundColor: chipPaper,
-                            foregroundColor: chipOrange,
+                            foregroundColor: chipAccent,
                             child: const Icon(Icons.add, size: 24),
                           ),
                         ),
                       ),
                       const SizedBox(height: 8),
+                      if (store.archivedGroups.isNotEmpty)
+                        _DrawerLink(
+                          icon: Icons.archive_outlined,
+                          label: 'Archived groups',
+                          onTap: () {
+                            Navigator.pop(context);
+                            widget.onArchived();
+                          },
+                        ),
                       _DrawerLink(
                         icon: Icons.send,
                         label: 'Feedback',
@@ -300,7 +311,7 @@ Future<void> openSuggestedPayments(
   BuildContext context, {
   required GroupStore store,
   required String groupId,
-  required bool Function(ExpenseGroup) save,
+  required Future<bool> Function(ExpenseGroup) save,
 }) async {
   await chipPush<void>(
     context,
@@ -316,7 +327,7 @@ class _SuggestedPayments extends StatefulWidget {
   });
   final GroupStore store;
   final String groupId;
-  final bool Function(ExpenseGroup) save;
+  final Future<bool> Function(ExpenseGroup) save;
 
   @override
   State<_SuggestedPayments> createState() => _SuggestedPaymentsState();
@@ -325,7 +336,7 @@ class _SuggestedPayments extends StatefulWidget {
 class _SuggestedPaymentsState extends State<_SuggestedPayments> {
   final _checked = <(String, String)>{};
 
-  void _save(ExpenseGroup group, List<Settlement> payments) {
+  Future<void> _save(ExpenseGroup group, List<Settlement> payments) async {
     final date = DateTime.now();
     final entries = [
       ...group.entries,
@@ -344,7 +355,9 @@ class _SuggestedPaymentsState extends State<_SuggestedPayments> {
             beneficiaries: {payment.to: payment.amount},
           ),
     ];
-    if (widget.save(group.copyWith(entries: entries))) setState(_checked.clear);
+    if (await widget.save(group.copyWith(entries: entries)) && mounted) {
+      setState(_checked.clear);
+    }
   }
 
   @override
@@ -368,7 +381,7 @@ class _SuggestedPaymentsState extends State<_SuggestedPayments> {
                 children: [
                   CircleAvatar(
                     radius: 34,
-                    foregroundColor: chipOrange,
+                    foregroundColor: chipAccent,
                     backgroundColor: chipPaper,
                     child: ChipLineIcon(ChipLineGlyph.arrow),
                   ),
@@ -403,9 +416,9 @@ class _SuggestedPaymentsState extends State<_SuggestedPayments> {
                         children: [
                           IgnorePointer(
                             child: Checkbox(
-                              activeColor: chipOrange,
+                              activeColor: chipAccent,
                               side: const BorderSide(
-                                color: chipOrange,
+                                color: chipAccent,
                                 width: 2,
                               ),
                               value: _checked.contains((
@@ -497,7 +510,7 @@ Future<void> openPerson(
   required GroupStore store,
   required String groupId,
   required String memberId,
-  required bool Function(ExpenseGroup) save,
+  required Future<bool> Function(ExpenseGroup) save,
   required void Function(BuildContext, LedgerEntry) onEntry,
 }) async {
   await chipPush<void>(
@@ -524,7 +537,7 @@ class _PersonPage extends StatefulWidget {
   final GroupStore store;
   final String groupId;
   final String memberId;
-  final bool Function(ExpenseGroup) save;
+  final Future<bool> Function(ExpenseGroup) save;
   final void Function(BuildContext, LedgerEntry) onEntry;
 
   @override
@@ -559,7 +572,7 @@ class _PersonPageState extends State<_PersonPage> {
       );
       return;
     }
-    if (widget.save(
+    if (await widget.save(
       current.copyWith(
         members: current.members.where(
           (member) => member.id != widget.memberId,
@@ -570,7 +583,7 @@ class _PersonPageState extends State<_PersonPage> {
     }
   }
 
-  void _edit(ExpenseGroup group, Member member) {
+  Future<void> _edit(ExpenseGroup group, Member member) async {
     if (!_editing) {
       setState(() {
         _name.text = member.name;
@@ -595,7 +608,7 @@ class _PersonPageState extends State<_PersonPage> {
     final members = group.members.map(
       (person) => person.id == member.id ? Member(member.id, updated) : person,
     );
-    if (widget.save(group.copyWith(members: members))) {
+    if (await widget.save(group.copyWith(members: members)) && mounted) {
       setState(() => _editing = false);
     }
   }
@@ -660,14 +673,14 @@ class _PersonPageState extends State<_PersonPage> {
           children: [
             Container(
               height: 77,
-              color: chipOrange,
+              color: chipAccent,
               padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
               child: Row(
                 children: [
                   const CircleAvatar(
                     radius: 30,
                     backgroundColor: chipPaper,
-                    foregroundColor: chipOrange,
+                    foregroundColor: chipAccent,
                     child: ChipLineIcon(ChipLineGlyph.person),
                   ),
                   const SizedBox(width: 16),
@@ -753,7 +766,7 @@ class _PersonRow extends StatelessWidget {
       child: Container(
         height: 54,
         decoration: const BoxDecoration(
-          border: Border(bottom: BorderSide(color: Color(0xFFF1F0EF))),
+          border: Border(bottom: BorderSide(color: Color(0xFFF0EDF4))),
         ),
         padding: const EdgeInsets.symmetric(horizontal: 16),
         child: Row(

@@ -1,24 +1,21 @@
-import 'dart:convert';
+import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
 
-import 'app_ui.dart' show chipNotice, chipOrange, pickCurrency;
+import 'app_ui.dart' show chipNotice, chipAccent, chipTint, pickCurrency;
 import 'exchange_rates.dart';
 import 'group_store.dart';
 import 'ledger.dart';
-import 'local_storage.dart';
 
 part 'entry_controls.dart';
 part 'entry_split.dart';
 part 'entry_options.dart';
 
-const _paper = Color(0xFFF2F1F0);
+const _paper = Color(0xFFF5F3F8);
 const _line = Color(0xFFECECEC);
 const _ink = Colors.black;
-const _orangeTint = Color(0xFFFEDCB5);
-const _titleHint = Color(0xFFFDC17C);
 
 Future<LedgerEntry?> openEntryEditor(
   BuildContext context, {
@@ -26,8 +23,10 @@ Future<LedgerEntry?> openEntryEditor(
   required EntryKind kind,
   LedgerEntry? existing,
   Settlement? settlement,
-  VoidCallback? onDelete,
-  bool Function(LedgerEntry)? onUpdate,
+  FutureOr<bool> Function()? onDelete,
+  FutureOr<bool> Function(LedgerEntry)? onUpdate,
+  GroupStore? store,
+  Future<bool> Function(ExpenseGroup)? saveGroup,
 }) => Navigator.of(context).push<LedgerEntry>(
   MaterialPageRoute(
     builder: (context) => _EntryEditor(
@@ -37,6 +36,8 @@ Future<LedgerEntry?> openEntryEditor(
       settlement: settlement,
       onDelete: onDelete,
       onUpdate: onUpdate,
+      store: store,
+      saveGroup: saveGroup,
     ),
   ),
 );
@@ -49,14 +50,18 @@ class _EntryEditor extends StatefulWidget {
     this.settlement,
     this.onDelete,
     this.onUpdate,
+    this.store,
+    this.saveGroup,
   });
 
   final ExpenseGroup group;
   final EntryKind kind;
   final LedgerEntry? existing;
   final Settlement? settlement;
-  final VoidCallback? onDelete;
-  final bool Function(LedgerEntry)? onUpdate;
+  final FutureOr<bool> Function()? onDelete;
+  final FutureOr<bool> Function(LedgerEntry)? onUpdate;
+  final GroupStore? store;
+  final Future<bool> Function(ExpenseGroup)? saveGroup;
 
   @override
   State<_EntryEditor> createState() => _EntryEditorState();
@@ -78,6 +83,7 @@ class _EntryEditorState extends State<_EntryEditor> {
   late bool _expanded;
   late bool _showRawAmount;
   bool _detailEditing = false;
+  bool _saving = false;
 
   ExpenseGroup get _group => widget.group;
   bool get _isPayment => widget.kind == EntryKind.payment;
@@ -167,7 +173,8 @@ class _EntryEditorState extends State<_EntryEditor> {
       if ((values[person.id] ?? 0) > 0) person.id: values[person.id]!,
   };
 
-  void _save() {
+  Future<void> _save() async {
+    if (_saving) return;
     if (_contributions.isEmpty) {
       _alert('Select who paid');
       return;
@@ -229,9 +236,19 @@ class _EntryEditorState extends State<_EntryEditor> {
       category: _category,
       note: widget.existing?.note ?? '',
     );
-    if (_editing && widget.onUpdate != null) {
-      if (widget.onUpdate!(result)) setState(() => _detailEditing = false);
-    } else {
+    final update = widget.onUpdate;
+    if (update == null) {
+      Navigator.of(context).pop(result);
+      return;
+    }
+    setState(() => _saving = true);
+    final saved = await update(result);
+    if (!mounted) return;
+    setState(() {
+      _saving = false;
+      if (saved) _detailEditing = false;
+    });
+    if (saved && !_editing) {
       Navigator.of(context).pop(result);
     }
   }
@@ -363,11 +380,18 @@ class _EntryEditorState extends State<_EntryEditor> {
 
   Future<void> _pickCategory() async {
     FocusScope.of(context).unfocus();
-    final result = await _chooseCategory(context, _group, _category);
+    final result = await _chooseCategory(
+      context,
+      _group,
+      _category,
+      store: widget.store,
+      save: widget.saveGroup,
+    );
     if (mounted && result != null) setState(() => _category = result);
   }
 
   Future<void> _delete() async {
+    if (_saving) return;
     FocusScope.of(context).unfocus();
     final confirm = await showDialog<bool>(
       context: context,
@@ -400,9 +424,12 @@ class _EntryEditorState extends State<_EntryEditor> {
         ),
       ),
     );
-    if (confirm != true || !mounted) return;
-    widget.onDelete?.call();
-    Navigator.of(context).pop();
+    if (confirm != true || !mounted || _saving) return;
+    setState(() => _saving = true);
+    final deleted = await widget.onDelete!.call();
+    if (!mounted) return;
+    setState(() => _saving = false);
+    if (deleted) Navigator.of(context).pop();
   }
 
   String _peopleLabel(Map<String, int> values) => switch (values.length) {
@@ -486,7 +513,7 @@ class _EntryEditorState extends State<_EntryEditor> {
             child: _MoreButton(
               label: 'Delete',
               foreground: const Color(0xFFE00000),
-              onPressed: _delete,
+              onPressed: _saving ? null : _delete,
             ),
           ),
           const SizedBox(height: 12),
@@ -508,7 +535,7 @@ class _EntryEditorState extends State<_EntryEditor> {
       body: Column(
         children: [
           ColoredBox(
-            color: chipOrange,
+            color: chipAccent,
             child: Column(
               children: [
                 SizedBox(
@@ -526,7 +553,9 @@ class _EntryEditorState extends State<_EntryEditor> {
                       _DialogAction(
                         !_editing ? 'SAVE' : (_detailEditing ? 'DONE' : 'EDIT'),
                         color: Colors.white,
-                        onPressed: _canChange
+                        onPressed: _saving
+                            ? null
+                            : _canChange
                             ? _save
                             : () => setState(() => _detailEditing = true),
                       ),
@@ -592,7 +621,7 @@ class _EntryEditorState extends State<_EntryEditor> {
                       ? Icons.shopping_basket_outlined
                       : _categoryIcon(_category),
                   size: _isPayment ? 23 : 27,
-                  color: chipOrange,
+                  color: chipAccent,
                 ),
               ),
             ),
@@ -633,7 +662,7 @@ class _EntryEditorState extends State<_EntryEditor> {
       maxLines: 1,
       overflow: TextOverflow.ellipsis,
       style: const TextStyle(
-        color: _orangeTint,
+        color: chipTint,
         fontSize: 14,
         fontWeight: FontWeight.w500,
       ),
@@ -658,7 +687,7 @@ class _EntryEditorState extends State<_EntryEditor> {
     style: TextStyle(color: Colors.white, fontSize: 20, fontWeight: weight),
     decoration: const InputDecoration(
       hintText: 'Title',
-      hintStyle: TextStyle(color: _titleHint, fontSize: 20),
+      hintStyle: TextStyle(color: chipTint, fontSize: 20),
       isDense: true,
       border: InputBorder.none,
       contentPadding: EdgeInsets.zero,
@@ -693,7 +722,7 @@ class _EntryEditorState extends State<_EntryEditor> {
         keyboardType: const TextInputType.numberWithOptions(decimal: true),
         textInputAction: TextInputAction.done,
         inputFormatters: [_decimalFormatter(currencyDecimals(_currency))],
-        cursorColor: chipOrange,
+        cursorColor: chipAccent,
         style: style,
         decoration: const InputDecoration(
           border: InputBorder.none,

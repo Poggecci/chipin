@@ -22,7 +22,7 @@ Future<void> _start(
   EntryKind kind = EntryKind.expense,
   LedgerEntry? existing,
   bool Function(LedgerEntry)? onUpdate,
-  VoidCallback? onDelete,
+  bool Function()? onDelete,
 }) async {
   tester.view.devicePixelRatio = 2.75;
   tester.view.physicalSize = const Size(1080, 2088);

@@ -5,6 +5,7 @@ import 'app_ui.dart';
 import 'device_picker.dart';
 import 'entry_editor.dart';
 import 'group_navigation.dart';
+import 'group_history.dart';
 import 'group_photo.dart';
 import 'group_reports.dart';
 import 'group_setup.dart';
@@ -58,9 +59,9 @@ class _HomeState extends State<_Home> {
     super.dispose();
   }
 
-  bool _change(VoidCallback update) {
+  Future<bool> _change(Future<void> Function() update) async {
     try {
-      update();
+      await update();
       return true;
     } on StateError catch (error) {
       if (mounted) chipNotice(context, error.message);
@@ -76,7 +77,8 @@ class _HomeState extends State<_Home> {
     }
   }
 
-  bool _save(ExpenseGroup group) => _change(() => _store.put(group));
+  Future<bool> _save(ExpenseGroup group, {ExpenseGroup? expected}) =>
+      _change(() => _store.put(group, expected: expected));
 
   Future<void> _newGroup() async {
     final locale = Localizations.localeOf(context).toString();
@@ -85,7 +87,7 @@ class _HomeState extends State<_Home> {
         NumberFormat.simpleCurrency(locale: locale).currencyName ??
         'USD';
     final group = await createGroup(context, currency);
-    if (group != null && mounted) _save(group);
+    if (group != null && mounted) await _save(group);
   }
 
   Future<void> _joinGroup() async {
@@ -106,14 +108,14 @@ class _HomeState extends State<_Home> {
     if (choice == _GroupChoice.join) await _joinGroup();
   }
 
-  Future<void> _deleteGroup(ExpenseGroup group) async {
+  Future<void> _archiveGroup(ExpenseGroup group) async {
     final accepted = await chipConfirm(
       context,
-      title: 'Delete group?',
-      message: 'This action cannot be undone.',
-      action: 'DELETE',
+      title: 'Archive group?',
+      message: 'You can find and restore this group from Archived groups.',
+      action: 'ARCHIVE',
     );
-    if (accepted && mounted) _change(() => _store.remove(group.id));
+    if (accepted && mounted) await _change(() => _store.archive(group.id));
   }
 
   Future<void> _dispatch(ExpenseGroup group, GroupAction action) async {
@@ -130,7 +132,9 @@ class _HomeState extends State<_Home> {
         if (people == null || !mounted) return;
         final current = _store.byId(group.id);
         if (current != null) {
-          _save(current.copyWith(members: [...current.members, ...people]));
+          await _save(
+            current.copyWith(members: [...current.members, ...people]),
+          );
         }
       case GroupAction.settle:
         await _settle(group);
@@ -138,6 +142,8 @@ class _HomeState extends State<_Home> {
         await chipNotice(context, '', title: 'No network connection');
       case GroupAction.expenditure:
         await openExpenditure(context, group);
+      case GroupAction.history:
+        await openGroupHistory(context, _store, group.id, _change);
       case GroupAction.photo:
         final choice = await showActions<_PhotoChoice>(context, [
           const (
@@ -160,7 +166,7 @@ class _HomeState extends State<_Home> {
         if (choice == null || !mounted) return;
         if (choice == _PhotoChoice.delete) {
           if (_store.byId(group.id) case final current?) {
-            _save(current.copyWith(removePhoto: true));
+            await _save(current.copyWith(removePhoto: true));
           }
           return;
         }
@@ -172,7 +178,7 @@ class _HomeState extends State<_Home> {
           final photo = await cropGroupPhoto(context, file);
           if (photo == null || !mounted) return;
           final current = _store.byId(group.id);
-          if (current != null) _save(current.copyWith(photo: photo));
+          if (current != null) await _save(current.copyWith(photo: photo));
         } catch (_) {
           if (mounted) await chipNotice(context, 'Could not open the image.');
         }
@@ -180,7 +186,7 @@ class _HomeState extends State<_Home> {
         final name = await editGroupName(context, group.name);
         if (name == null || !mounted) return;
         final current = _store.byId(group.id);
-        if (current != null) _save(current.copyWith(name: name));
+        if (current != null) await _save(current.copyWith(name: name));
       case GroupAction.currency:
         final currency = await pickCurrency(
           context,
@@ -191,9 +197,9 @@ class _HomeState extends State<_Home> {
         final current = _store.byId(group.id);
         if (current == null) return;
         final updated = await convertGroupCurrency(context, current, currency);
-        if (updated != null && mounted) _save(updated);
-      case GroupAction.delete:
-        await _deleteGroup(group);
+        if (updated != null && mounted) await _save(updated, expected: current);
+      case GroupAction.archive:
+        await _archiveGroup(group);
     }
   }
 
@@ -205,9 +211,18 @@ class _HomeState extends State<_Home> {
   }) async {
     final group = _store.byId(groupId);
     if (group == null || !routeContext.mounted) return;
-    bool update(LedgerEntry updated) {
+    var expected = entry;
+    Future<bool> update(LedgerEntry updated) async {
       final current = _store.byId(groupId);
       if (current == null) return false;
+      if (expected != null &&
+          !identical(
+            current.entries.where((item) => item.id == updated.id).firstOrNull,
+            expected,
+          )) {
+        chipNotice(context, 'This entry changed. Reopen it and try again.');
+        return false;
+      }
       if (current.currency != group.currency) {
         chipNotice(
           context,
@@ -224,24 +239,45 @@ class _HomeState extends State<_Home> {
         );
         return false;
       }
-      return _save(current.withEntry(updated));
+      final saved = await _save(current.withEntry(updated));
+      if (saved && expected != null) {
+        expected = _store
+            .byId(groupId)
+            ?.entries
+            .where((item) => item.id == updated.id)
+            .firstOrNull;
+      }
+      return saved;
     }
 
-    final updated = await openEntryEditor(
+    await openEntryEditor(
       routeContext,
       group: group,
       kind: kind,
       existing: entry,
-      onUpdate: entry == null ? null : update,
+      onUpdate: update,
+      store: _store,
+      saveGroup: _save,
       onDelete: entry == null
           ? null
-          : () {
+          : () async {
               if (_store.byId(groupId) case final current?) {
-                _save(current.withoutEntry(entry.id));
+                if (identical(
+                  current.entries
+                      .where((item) => item.id == entry.id)
+                      .firstOrNull,
+                  expected,
+                )) {
+                  return _save(current.withoutEntry(entry.id));
+                }
+                chipNotice(
+                  context,
+                  'This entry changed. Reopen it and try again.',
+                );
               }
+              return false;
             },
     );
-    if (updated != null && mounted) update(updated);
   }
 
   Future<void> _settle(ExpenseGroup group) async {
@@ -280,6 +316,9 @@ class _HomeState extends State<_Home> {
     listenable: _store,
     builder: (context, _) {
       final group = _store.active;
+      if (_store.loading) {
+        return const Scaffold(body: Center(child: CircularProgressIndicator()));
+      }
       if (_store.loadError case final error?) {
         return Scaffold(
           body: Center(
@@ -291,7 +330,13 @@ class _HomeState extends State<_Home> {
         );
       }
       if (group == null) {
-        return WelcomePage(onCreate: _newGroup, onJoin: _joinGroup);
+        return WelcomePage(
+          onCreate: _newGroup,
+          onJoin: _joinGroup,
+          onArchived: _store.archivedGroups.isEmpty
+              ? null
+              : () => openArchivedGroups(context, _store, _change),
+        );
       }
       return GroupWorkspace(
         key: ValueKey(group.id),
@@ -302,7 +347,8 @@ class _HomeState extends State<_Home> {
             Navigator.pop(context);
             _change(() => _store.select(id));
           },
-          onDelete: _deleteGroup,
+          onArchive: _archiveGroup,
+          onArchived: () => openArchivedGroups(context, _store, _change),
           onReorder: (from, to) => _change(() => _store.reorder(from, to)),
           onNew: _chooseGroupAction,
         ),

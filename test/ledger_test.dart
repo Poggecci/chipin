@@ -1,3 +1,7 @@
+import 'dart:convert';
+
+import 'package:chip_in/src/group_journal.dart';
+import 'package:chip_in/src/group_journal_memory.dart';
 import 'package:chip_in/src/group_store.dart';
 import 'package:chip_in/src/ledger.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -30,7 +34,7 @@ void main() {
       final totals = GroupTotals(_group([expense, payment]));
       expect(totals.balances, {'alex': 1437, 'blair': -518, 'casey': -918});
       expect(totals.spending, {'alex': 918, 'blair': 918, 'casey': 918});
-    expect(totals.spendingFor(['alex', 'blair']), 1837);
+      expect(totals.spendingFor(['alex', 'blair']), 1837);
       expect(totals.total, 2755);
       expect(
         totals.settlements.map(
@@ -118,13 +122,9 @@ void main() {
     expect(unsettled.values, everyElement(0));
   });
 
-  test('group and foreign expense survive a store restart', () {
-    final disk = <String, String>{};
-    GroupStore restart() => GroupStore(
-      read: (key) => disk[key],
-      write: (key, value) => disk[key] = value,
-      watch: false,
-    );
+  test('group and foreign expense survive a store restart', () async {
+    final disk = MemoryGroupJournal();
+    GroupStore restart() => GroupStore(journal: disk, watch: false);
 
     final group = _group([
       _entry(
@@ -142,21 +142,123 @@ void main() {
       ),
     ]);
     final first = restart();
+    await first.ready;
     expect(first.hasStarted, isFalse);
-    first.put(group);
+    await first.put(group);
     first.dispose();
 
     final reopened = restart();
+    await reopened.ready;
     expect(reopened.hasStarted, isTrue);
     expect(reopened.loadError, isNull);
     expect(reopened.byId(group.id)?.toJson(), group.toJson());
-    reopened.remove(group.id);
+    await reopened.archive(group.id);
     reopened.dispose();
 
     final empty = restart();
+    await empty.ready;
     expect(empty.groups, isEmpty);
     expect(empty.hasStarted, isTrue);
+    expect(empty.archivedGroups.single.toJson(), group.toJson());
     empty.dispose();
+  });
+
+  test(
+    'imports balances and categories once, then restores across edits',
+    () async {
+      final disk = MemoryGroupJournal();
+      final expense = _entry(
+        id: 'groceries',
+        amount: 2000,
+        paidBy: {'alex': 2000},
+        beneficiaries: {'alex': 1, 'blair': 1},
+      );
+      final payment = _entry(
+        id: 'first-payment',
+        amount: 1000,
+        kind: EntryKind.payment,
+        paidBy: {'blair': 1000},
+        beneficiaries: {'alex': 1000},
+      );
+      final group = _group([expense, payment]);
+      final legacy = {
+        legacyGroupKey: jsonEncode({
+          'groups': [group.toJson()],
+          'activeId': group.id,
+        }),
+        legacyCategoriesKey(group.id): '["Cabin supplies"]',
+      };
+      GroupStore open() => GroupStore(
+        journal: disk,
+        readLegacy: (key) => legacy[key],
+        watch: false,
+      );
+      final store = open();
+      await store.ready;
+      final before = store.active!;
+      expect(before.categories, ['Cabin supplies']);
+      expect(GroupTotals(before).balances.values, everyElement(0));
+      expect(store.history(group.id).single.isImport, isTrue);
+
+      await store.put(before.withoutEntry(payment.id));
+      final deleted = store.history(group.id).first;
+      expect(deleted.title, 'Payment deleted');
+      expect(deleted.details.single, contains(r'$10.00'));
+      await store.put(
+        store.active!.copyWith(
+          name: 'Renamed cabin',
+          currency: 'CAD',
+          categories: ['Other'],
+          members: [...before.members, const Member('jules', 'Jules')],
+          photo: 'data:image/png;base64,photo',
+        ),
+      );
+      final latest = store.history(group.id).first;
+      await store.restoreBefore(group.id, deleted, expectedLatest: latest);
+      expect(store.active!.toJson(), before.toJson());
+      expect(GroupTotals(store.active!).balances.values, everyElement(0));
+      final changes = await disk.readAfter(0);
+      expect(changes, hasLength(4));
+      expect(jsonDecode(changes.last.data)['restoreBefore'], deleted.sequence);
+      expect(jsonDecode(changes[1].data)['patch'], {
+        'entries': {
+          'items': {payment.id: null},
+        },
+      });
+      store.dispose();
+
+      final reopened = open();
+      await reopened.ready;
+      expect(reopened.active!.toJson(), before.toJson());
+      expect(reopened.history(group.id).map((revision) => revision.title), [
+        'Group restored',
+        'Group currency changed',
+        'Payment deleted',
+        'Imported group',
+      ]);
+      expect(await disk.readAfter(0), changes);
+      reopened.dispose();
+    },
+  );
+
+  test('concurrent stores cannot overwrite each other', () async {
+    final disk = MemoryGroupJournal();
+    final first = GroupStore(journal: disk, watch: false);
+    final second = GroupStore(journal: disk, watch: false);
+    await Future.wait([first.ready, second.ready]);
+    final group = _group([]);
+    await first.put(group);
+    await expectLater(
+      second.put(group.copyWith(name: 'Stale')),
+      throwsStateError,
+    );
+    expect(second.active!.name, group.name);
+    await second.put(second.active!.copyWith(name: 'Updated'));
+      await expectLater(first.archive(group.id), throwsStateError);
+    expect(first.active!.name, 'Updated');
+    expect(await disk.readAfter(0), hasLength(2));
+    first.dispose();
+    second.dispose();
   });
 }
 

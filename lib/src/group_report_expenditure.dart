@@ -251,7 +251,7 @@ class _SpendRings extends CustomPainter {
       ..shader = const LinearGradient(
         begin: Alignment.topCenter,
         end: Alignment.bottomCenter,
-        colors: [Color(0xFFFFA636), Color(0xFFFF8A00)],
+        colors: [chipAccentSelected, chipAccent],
       ).createShader(outer);
     final gap = slices.length > 1 ? .035 : 0.0;
     for (final (start, sweep) in slices) {
@@ -331,7 +331,7 @@ class _ExpenditureFilterPageState extends State<_ExpenditureFilterPage> {
                         trailing: _members.contains(member.id)
                             ? const Icon(
                                 Icons.check,
-                                color: chipOrange,
+                                color: chipAccent,
                                 size: 24,
                               )
                             : null,

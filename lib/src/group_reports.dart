@@ -40,7 +40,7 @@ class _ReportHeader extends StatelessWidget implements PreferredSizeWidget {
 
   @override
   Widget build(BuildContext context) => Material(
-    color: chipOrange,
+    color: chipAccent,
     child: SizedBox(
       height: 56,
       child: Row(

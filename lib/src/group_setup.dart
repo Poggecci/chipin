@@ -6,14 +6,20 @@ import 'exchange_rates.dart';
 import 'ledger.dart';
 
 class WelcomePage extends StatelessWidget {
-  const WelcomePage({super.key, required this.onCreate, required this.onJoin});
+  const WelcomePage({
+    super.key,
+    required this.onCreate,
+    required this.onJoin,
+    this.onArchived,
+  });
 
   final VoidCallback onCreate;
   final VoidCallback onJoin;
+  final VoidCallback? onArchived;
 
   @override
   Widget build(BuildContext context) => Scaffold(
-    backgroundColor: chipOrange,
+    backgroundColor: chipAccent,
     body: LayoutBuilder(
       builder: (context, dimensions) => SingleChildScrollView(
         padding: const EdgeInsets.symmetric(horizontal: 24),
@@ -38,7 +44,7 @@ class WelcomePage extends StatelessWidget {
                     'Do you want to create a new group\nor join an existing one?',
                     textAlign: TextAlign.center,
                     style: TextStyle(
-                      color: Color(0xFFFFD8AA),
+                      color: chipTint,
                       fontSize: 16,
                       height: 1.19,
                     ),
@@ -61,6 +67,14 @@ class WelcomePage extends StatelessWidget {
                     fontSize: 15,
                     elevation: 0,
                   ),
+                  if (onArchived != null) ...[
+                    const SizedBox(height: 12),
+                    TextButton(
+                      onPressed: onArchived,
+                      style: TextButton.styleFrom(foregroundColor: Colors.white),
+                      child: const Text('Archived groups'),
+                    ),
+                  ],
                 ],
               ),
             ),
@@ -124,7 +138,7 @@ class _GroupSetupPageState extends State<_GroupSetupPage> {
 
   @override
   Widget build(BuildContext context) => Scaffold(
-    backgroundColor: chipOrange,
+    backgroundColor: chipAccent,
     appBar: ChipHeader(back: true, trailing: ChipHeaderAction('NEXT', _next)),
     body: SingleChildScrollView(
       child: Align(
@@ -148,7 +162,7 @@ class _GroupSetupPageState extends State<_GroupSetupPage> {
                     onSubmitted: (_) => _next(),
                     textAlign: TextAlign.center,
                     style: const TextStyle(color: chipInk, fontSize: 18),
-                    cursorColor: chipOrange,
+                    cursorColor: chipAccent,
                     decoration: const InputDecoration(
                       hintText: 'Name',
                       contentPadding: EdgeInsets.symmetric(
@@ -341,7 +355,7 @@ class _PeoplePageState extends State<PeoplePage> {
     if (!widget.creating) return _newPersonForm();
     final typed = _name.text.trim();
     return Scaffold(
-      backgroundColor: chipOrange,
+      backgroundColor: chipAccent,
       appBar: ChipHeader(
         back: true,
         trailing: ChipHeaderAction(
@@ -363,7 +377,7 @@ class _PeoplePageState extends State<PeoplePage> {
               textCapitalization: TextCapitalization.words,
               textInputAction: TextInputAction.done,
               style: const TextStyle(fontSize: 16),
-              cursorColor: chipOrange,
+              cursorColor: chipAccent,
               decoration: const InputDecoration(
                 hintText: 'New person',
                 contentPadding: EdgeInsets.symmetric(
@@ -408,7 +422,7 @@ class _PeoplePageState extends State<PeoplePage> {
                       child: const Text(
                         'SUGGEST FROM CONTACTS',
                         style: TextStyle(
-                          color: chipOrangeDark,
+                          color: chipAccentDark,
                           fontSize: 14,
                           fontWeight: FontWeight.w500,
                         ),
@@ -472,7 +486,7 @@ class _PeoplePageState extends State<PeoplePage> {
                     textCapitalization: TextCapitalization.words,
                     textInputAction: TextInputAction.done,
                     style: const TextStyle(fontSize: 16),
-                    cursorColor: chipOrange,
+                    cursorColor: chipAccent,
                     decoration: const InputDecoration(
                       contentPadding: EdgeInsets.zero,
                     ),
@@ -498,7 +512,7 @@ class JoinPage extends StatelessWidget {
       'Joining a shared group will be available in a future version.',
     );
     return Scaffold(
-      backgroundColor: chipOrange,
+      backgroundColor: chipAccent,
       appBar: ChipHeader(
         back: true,
         trailing: ChipHeaderAction('JOIN', offline),

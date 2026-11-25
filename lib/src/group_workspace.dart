@@ -12,10 +12,11 @@ enum GroupAction {
   settle,
   share,
   expenditure,
+  history,
   photo,
   rename,
   currency,
-  delete,
+  archive,
 }
 
 class GroupWorkspace extends StatefulWidget {
@@ -89,6 +90,10 @@ class _GroupWorkspaceState extends State<GroupWorkspace> {
                       ),
                     ),
                     const PopupMenuItem(
+                      value: GroupAction.history,
+                      child: Text('Group history'),
+                    ),
+                    const PopupMenuItem(
                       value: GroupAction.rename,
                       child: Text('Change name'),
                     ),
@@ -97,14 +102,14 @@ class _GroupWorkspaceState extends State<GroupWorkspace> {
                       child: Text('Change currency'),
                     ),
                     const PopupMenuItem(
-                      value: GroupAction.delete,
-                      child: Text('Delete group'),
+                      value: GroupAction.archive,
+                      child: Text('Archive group'),
                     ),
                   ],
                 ),
               ),
               Material(
-                color: chipOrange,
+                color: chipAccent,
                 child: SizedBox(
                   height: 49,
                   child: Row(
@@ -156,7 +161,7 @@ class _GroupWorkspaceState extends State<GroupWorkspace> {
                 child: GestureDetector(
                   behavior: HitTestBehavior.opaque,
                   onTap: () => setState(() => _showAdd = false),
-                  child: const ColoredBox(color: Color(0xF1F2F1F0)),
+                  child: const ColoredBox(color: Color(0xF1F5F3F8)),
                 ),
               ),
             ),
@@ -195,7 +200,7 @@ class _GroupWorkspaceState extends State<GroupWorkspace> {
             right: 16,
             child: FloatingActionButton(
               heroTag: null,
-              backgroundColor: chipOrange,
+              backgroundColor: chipAccent,
               foregroundColor: Colors.white,
               tooltip: _showAdd ? 'Close add menu' : 'Add',
               onPressed: () => setState(() => _showAdd = !_showAdd),
@@ -226,7 +231,7 @@ class _GroupTab extends StatelessWidget {
     child: Padding(
       padding: const EdgeInsets.only(bottom: 6),
       child: Material(
-        color: selected ? const Color(0xFFFFA736) : Colors.transparent,
+        color: selected ? chipAccentSelected : Colors.transparent,
         shape: const StadiumBorder(),
         clipBehavior: Clip.antiAlias,
         child: InkWell(
@@ -341,7 +346,7 @@ class EntryList extends StatelessWidget {
         padding: const EdgeInsets.only(bottom: 82),
         itemCount: entries.length,
         separatorBuilder: (_, _) =>
-            const Divider(height: 1, color: Color(0xFFF1F0EF)),
+            const Divider(height: 1, color: Color(0xFFF0EDF4)),
         itemBuilder: (context, index) {
           final entry = entries[index].$2;
           final isPayment = entry.kind == EntryKind.payment;
@@ -368,7 +373,7 @@ class EntryList extends StatelessWidget {
                             ? const ChipLineIcon(ChipLineGlyph.basket)
                             : Icon(
                                 categoryIcon(entry.category),
-                                color: chipOrange,
+                                color: chipAccent,
                                 size: 20,
                               ),
                       ),
@@ -450,7 +455,7 @@ class _EmptyState extends StatelessWidget {
         children: [
           CircleAvatar(
             radius: 34,
-            foregroundColor: chipOrange,
+            foregroundColor: chipAccent,
             backgroundColor: chipPaper,
             child: ChipLineIcon(icon),
           ),
@@ -528,7 +533,7 @@ class _OverviewRow extends StatelessWidget {
         height: 54,
         padding: const EdgeInsets.symmetric(horizontal: 16),
         decoration: const BoxDecoration(
-          border: Border(bottom: BorderSide(color: Color(0xFFF1F0EF))),
+          border: Border(bottom: BorderSide(color: Color(0xFFF0EDF4))),
         ),
         child: Row(
           mainAxisAlignment: MainAxisAlignment.spaceBetween,

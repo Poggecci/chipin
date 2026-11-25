@@ -95,12 +95,12 @@ class _EditorRow extends StatelessWidget {
 class _MoreButton extends StatelessWidget {
   const _MoreButton({
     this.label = 'More',
-    this.foreground = chipOrange,
+    this.foreground = chipAccent,
     required this.onPressed,
   });
   final String label;
   final Color foreground;
-  final VoidCallback onPressed;
+  final VoidCallback? onPressed;
 
   @override
   Widget build(BuildContext context) => ElevatedButton(
@@ -125,7 +125,7 @@ class _DialogAction extends StatelessWidget {
   const _DialogAction(
     this.label, {
     required this.onPressed,
-    this.color = chipOrange,
+    this.color = chipAccent,
   });
   final String label;
   final VoidCallback? onPressed;
@@ -301,8 +301,8 @@ class _ContributionsDialogState extends State<_ContributionsDialog> {
                     width: 40,
                     child: Checkbox(
                       value: _selected.containsKey(person.id),
-                      activeColor: chipOrange,
-                      side: const BorderSide(color: chipOrange, width: 2),
+                      activeColor: chipAccent,
+                      side: const BorderSide(color: chipAccent, width: 2),
                       shape: RoundedRectangleBorder(
                         borderRadius: BorderRadius.circular(2),
                       ),
@@ -436,7 +436,7 @@ class _InlineNumberState extends State<_InlineNumber> {
       ),
       inputFormatters: [_decimalFormatter(widget.digits)],
       keyboardType: const TextInputType.numberWithOptions(decimal: true),
-      cursorColor: chipOrange,
+      cursorColor: chipAccent,
       style: TextStyle(
         fontSize: 16,
         color: _ink,
@@ -456,7 +456,7 @@ class _InlineNumberState extends State<_InlineNumber> {
           borderSide: BorderSide(color: Color(0xFF9E9E9E)),
         ),
         focusedBorder: const UnderlineInputBorder(
-          borderSide: BorderSide(color: chipOrange, width: 2),
+          borderSide: BorderSide(color: chipAccent, width: 2),
         ),
       ),
       onChanged: widget.onChanged,

@@ -485,7 +485,7 @@ class _SplitChip extends StatelessWidget {
               clipBehavior: Clip.antiAlias,
               shape: CircleBorder(
                 side: selected
-                    ? const BorderSide(width: 3, color: chipOrange)
+                    ? const BorderSide(width: 3, color: chipAccent)
                     : BorderSide.none,
               ),
               child: InkWell(

@@ -55,7 +55,7 @@ class _SummaryPageState extends State<_SummaryPage> {
                 for (final option in _SummaryOption.values)
                   SwitchListTile(
                     value: _options.contains(option),
-                    activeThumbColor: chipOrange,
+                    activeThumbColor: chipAccent,
                     title: Text(
                       option.label,
                       style: const TextStyle(color: Colors.black, fontSize: 16),
@@ -131,7 +131,7 @@ class _SummaryPageState extends State<_SummaryPage> {
       floatingActionButton: FloatingActionButton(
         tooltip: _excel ? 'Export Excel' : 'Share PDF',
         onPressed: _saving ? null : () => _share(report),
-        backgroundColor: chipOrange,
+        backgroundColor: chipAccent,
         foregroundColor: Colors.white,
         elevation: 6,
         child: _saving
@@ -205,8 +205,8 @@ class _SummaryReport {
 
   static const credit = Color(0xFF628F18);
   static const debit = Color(0xFFC61B13);
-  static const shade = Color(0xFFFDF6E5);
-  static const rule = Color(0xFFFFA822);
+  static const shade = Color(0xFFF2EBFA);
+  static const rule = Color(0xFF7556B8);
   static const subtitle = 'Created with ChipIn';
 
   final ExpenseGroup group;
@@ -601,7 +601,7 @@ class _SpreadsheetPreview extends StatelessWidget {
       child: Column(
         children: [
           ColoredBox(
-            color: chipOrange,
+            color: chipAccent,
             child: SizedBox(
               height: 48,
               width: double.infinity,
@@ -806,8 +806,8 @@ Future<Uint8List> _createPdf(_SummaryReport report) async {
 pw.Table _pdfTable(_SummaryBlock block) {
   const currencyCredit = pdf.PdfColor.fromInt(0xFF628F18);
   const currencyDebit = pdf.PdfColor.fromInt(0xFFC61B13);
-  const memberShade = pdf.PdfColor.fromInt(0xFFFDF6E5);
-  const accent = pdf.PdfColor.fromInt(0xFFFFA822);
+  const memberShade = pdf.PdfColor.fromInt(0xFFF2EBFA);
+  const accent = pdf.PdfColor.fromInt(0xFF7556B8);
   final widthScale = math.min(
     1.45,
     (pdf.PdfPageFormat.a4.width - 98) / block.width,

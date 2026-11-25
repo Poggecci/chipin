@@ -3,12 +3,14 @@ import 'package:flutter/material.dart';
 import 'currency_names.dart';
 import 'exchange_rates.dart';
 
-const chipOrange = Color(0xFFFC8B0A);
-const chipOrangeDark = Color(0xFFE87C00);
-const chipBackground = Color(0xFFF2F1F0);
+const chipAccent = Color(0xFF6243A6);
+const chipAccentDark = Color(0xFF4E3288);
+const chipAccentSelected = Color(0xFF7556B8);
+const chipTint = Color(0xFFE8DDFB);
+const chipBackground = Color(0xFFF5F3F8);
 const chipPaper = Colors.white;
-const chipInk = Color(0xFF212121);
-const chipMuted = Color(0xFF757575);
+const chipInk = Color(0xFF241E30);
+const chipMuted = Color(0xFF6A6374);
 
 enum ChipLineGlyph { basket, arrow, person }
 
@@ -32,7 +34,7 @@ class _ChipLinePainter extends CustomPainter {
   void paint(Canvas canvas, Size size) {
     canvas.scale(size.width / 24);
     final paint = Paint()
-      ..color = chipOrange
+      ..color = chipAccent
       ..style = PaintingStyle.stroke
       ..strokeWidth = 1.15
       ..strokeJoin = StrokeJoin.round;
@@ -97,19 +99,19 @@ ThemeData chipTheme() {
     scaffoldBackgroundColor: chipBackground,
     canvasColor: chipPaper,
     colorScheme: const ColorScheme.light(
-      primary: chipOrange,
-      secondary: chipOrange,
+      primary: chipAccent,
+      secondary: chipAccent,
       surface: chipPaper,
       onPrimary: Colors.white,
       onSurface: chipInk,
     ),
-    dividerColor: const Color(0xFFE1E0DF),
+    dividerColor: const Color(0xFFE5E0EB),
     splashFactory: InkRipple.splashFactory,
   );
   return theme.copyWith(
     textTheme: theme.textTheme.apply(bodyColor: chipInk, displayColor: chipInk),
     appBarTheme: const AppBarTheme(
-      backgroundColor: chipOrange,
+      backgroundColor: chipAccent,
       foregroundColor: Colors.white,
       elevation: 0,
       centerTitle: true,
@@ -135,7 +137,7 @@ class ChipHeader extends StatelessWidget implements PreferredSizeWidget {
     this.leading,
     this.trailing,
     this.back = false,
-    this.color = chipOrange,
+    this.color = chipAccent,
     this.foreground = Colors.white,
   });
 
@@ -271,7 +273,7 @@ class ChipPill extends StatelessWidget {
     child: ElevatedButton(
       style: ElevatedButton.styleFrom(
         backgroundColor: chipPaper,
-        foregroundColor: chipOrange,
+        foregroundColor: chipAccent,
         elevation: elevation,
         minimumSize: const Size(88, 0),
         padding: EdgeInsets.symmetric(horizontal: width == null ? 20 : 12),

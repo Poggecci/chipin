@@ -20,48 +20,51 @@ IconData _categoryIcon(String category) => switch (category) {
 Future<String?> _chooseCategory(
   BuildContext context,
   ExpenseGroup group,
-  String selected,
-) => Navigator.of(context).push<String>(
+  String selected, {
+  GroupStore? store,
+  Future<bool> Function(ExpenseGroup)? save,
+}) => Navigator.of(context).push<String>(
   MaterialPageRoute(
-    builder: (context) => _CategoryPicker(group: group, selected: selected),
+    builder: (context) => _CategoryPicker(
+      group: group,
+      selected: selected,
+      store: store,
+      save: save,
+    ),
   ),
 );
 
 class _CategoryPicker extends StatefulWidget {
-  const _CategoryPicker({required this.group, required this.selected});
+  const _CategoryPicker({
+    required this.group,
+    required this.selected,
+    this.store,
+    this.save,
+  });
   final ExpenseGroup group;
   final String selected;
+  final GroupStore? store;
+  final Future<bool> Function(ExpenseGroup)? save;
 
   @override
   State<_CategoryPicker> createState() => _CategoryPickerState();
 }
 
 class _CategoryPickerState extends State<_CategoryPicker> {
-  String get _storageKey => 'chipin.custom-categories.${widget.group.id}.v1';
   bool _editing = false;
-  bool _storageError = false;
-  var _custom = <String>[];
+  late ExpenseGroup _draft = widget.group;
 
-  @override
-  void initState() {
-    super.initState();
-    try {
-      final value = readLocal(_storageKey);
-      if (value != null) _custom = (jsonDecode(value) as List).cast<String>();
-    } catch (_) {
-      _storageError = true;
-    }
-  }
+  ExpenseGroup? get _current =>
+      widget.store == null ? _draft : widget.store!.byId(widget.group.id);
+  List<String> get _custom => _current?.categories ?? const [];
 
-  void _persist(List<String> categories) {
-    try {
-      writeLocal(_storageKey, jsonEncode(categories));
-      setState(() {
-        _custom = categories;
-        _storageError = false;
-      });
-    } catch (_) {
-      setState(() => _storageError = true);
+  Future<void> _persist(ExpenseGroup group, Iterable<String> categories) async {
+    final updated = group.copyWith(categories: categories);
+    final save = widget.save;
+    if (save == null) {
+      setState(() => _draft = updated);
+    } else {
+      await save(updated);
     }
   }
 
@@ -72,15 +75,19 @@ class _CategoryPickerState extends State<_CategoryPicker> {
       builder: (context) =>
           _CategoryNameDialog(names: [..._baseCategories, ..._custom]),
     );
-    if (mounted && result != null) _persist([..._custom, result]);
+    if (!mounted || result == null) return;
+    final group = _current;
+    if (group == null ||
+        group.categories.any(
+          (name) => name.toLowerCase() == result.toLowerCase(),
+        )) {
+      return;
+    }
+    await _persist(group, [...group.categories, result]);
   }
 
   Future<void> _remove(String category) async {
-    final store = GroupStore(watch: false);
-    final group = store.byId(widget.group.id) ?? widget.group;
-    final isAssigned = group.entries.any((entry) => entry.category == category);
-    store.dispose();
-    if (isAssigned) {
+    if (_current?.entries.any((entry) => entry.category == category) == true) {
       await chipNotice(
         context,
         'There still exist expenses which are assigned to this category',
@@ -126,12 +133,33 @@ class _CategoryPickerState extends State<_CategoryPicker> {
       ),
     );
     if (mounted && result == true) {
-      _persist(_custom.where((value) => value != category).toList());
+      final group = _current;
+      if (group == null) return;
+      if (group.entries.any((entry) => entry.category == category)) {
+        await chipNotice(
+          context,
+          'There still exist expenses which are assigned to this category',
+          title: 'Category In Use',
+        );
+        return;
+      }
+      await _persist(
+        group,
+        group.categories.where((value) => value != category),
+      );
     }
   }
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => switch (widget.store) {
+    final store? => ListenableBuilder(
+      listenable: store,
+      builder: (context, _) => _buildPicker(),
+    ),
+    _ => _buildPicker(),
+  };
+
+  Widget _buildPicker() {
     final items =
         [
           if (!_editing) ..._baseCategories,
@@ -148,7 +176,7 @@ class _CategoryPickerState extends State<_CategoryPicker> {
     return Scaffold(
       backgroundColor: _paper,
       appBar: AppBar(
-        backgroundColor: chipOrange,
+        backgroundColor: chipAccent,
         foregroundColor: Colors.white,
         automaticallyImplyLeading: false,
         leading: BackButton(onPressed: () => Navigator.of(context).pop()),
@@ -182,7 +210,7 @@ class _CategoryPickerState extends State<_CategoryPicker> {
                             ),
                           )
                         : category == widget.selected
-                        ? const Icon(Icons.check, color: chipOrange)
+                        ? const Icon(Icons.check, color: chipAccent)
                         : null,
                     onTap: _editing
                         ? null
@@ -205,11 +233,6 @@ class _CategoryPickerState extends State<_CategoryPicker> {
           Center(
             child: _MoreButton(label: 'Add category', onPressed: _add),
           ),
-          if (_storageError)
-            const Padding(
-              padding: EdgeInsets.all(16),
-              child: Text('Your categories could not be saved.'),
-            ),
         ],
       ),
     );
@@ -268,7 +291,7 @@ class _CategoryNameDialogState extends State<_CategoryNameDialog> {
             padding: const EdgeInsets.only(top: 14, right: 16, bottom: 8),
             child: TextField(
               controller: _name,
-              cursorColor: chipOrange,
+              cursorColor: chipAccent,
               textCapitalization: TextCapitalization.sentences,
               textInputAction: TextInputAction.done,
               autofocus: true,
@@ -276,7 +299,7 @@ class _CategoryNameDialogState extends State<_CategoryNameDialog> {
               decoration: InputDecoration(
                 errorText: _error,
                 focusedBorder: const UnderlineInputBorder(
-                  borderSide: BorderSide(color: chipOrange, width: 2),
+                  borderSide: BorderSide(color: chipAccent, width: 2),
                 ),
               ),
             ),
@@ -333,7 +356,7 @@ class _EntryCalendarState extends State<_EntryCalendar> {
           Container(
             width: double.infinity,
             height: 93,
-            color: chipOrange,
+            color: chipAccent,
             padding: const EdgeInsets.fromLTRB(24, 12, 12, 10),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -345,7 +368,7 @@ class _EntryCalendarState extends State<_EntryCalendar> {
                     maxLines: 1,
                     style: TextStyle(
                       fontSize: 16,
-                      color: _pickYear ? Colors.white : const Color(0xFFFFE4C6),
+                      color: _pickYear ? Colors.white : chipTint,
                     ),
                   ),
                 ),
@@ -360,9 +383,7 @@ class _EntryCalendarState extends State<_EntryCalendar> {
                         style: TextStyle(
                           fontSize: 34,
                           fontWeight: FontWeight.w500,
-                          color: _pickYear
-                              ? const Color(0xFFFFE4C6)
-                              : Colors.white,
+                          color: _pickYear ? chipTint : Colors.white,
                         ),
                       ),
                     ),
@@ -504,7 +525,7 @@ class _EntryCalendarState extends State<_EntryCalendar> {
       selected: selected,
       button: true,
       child: Material(
-        color: selected ? chipOrange : Colors.transparent,
+        color: selected ? chipAccent : Colors.transparent,
         shape: const CircleBorder(),
         child: InkWell(
           customBorder: const CircleBorder(),
@@ -514,7 +535,7 @@ class _EntryCalendarState extends State<_EntryCalendar> {
               '$day',
               style: TextStyle(
                 fontSize: 12,
-                color: selected ? Colors.white : (today ? chipOrange : _ink),
+                color: selected ? Colors.white : (today ? chipAccent : _ink),
               ),
             ),
           ),
@@ -591,7 +612,7 @@ class _RateDialogState extends State<_RateDialog> {
             child: TextField(
               controller: _rate,
               autofocus: true,
-              cursorColor: chipOrange,
+              cursorColor: chipAccent,
               inputFormatters: [_decimalFormatter(12)],
               textInputAction: TextInputAction.done,
               keyboardType: const TextInputType.numberWithOptions(
@@ -602,7 +623,7 @@ class _RateDialogState extends State<_RateDialog> {
                 suffixText: ' ${widget.group}',
                 errorText: _error,
                 focusedBorder: const UnderlineInputBorder(
-                  borderSide: BorderSide(color: chipOrange, width: 2),
+                  borderSide: BorderSide(color: chipAccent, width: 2),
                 ),
               ),
               onSubmitted: (_) => _save(),

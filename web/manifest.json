@@ -5,8 +5,8 @@
     "start_url": "./",
     "scope": "./",
     "display": "standalone",
-    "background_color": "#fc8b0a",
-    "theme_color": "#e87c00",
+    "background_color": "#6243a6",
+    "theme_color": "#4e3288",
     "description": "Split group expenses and settle up offline.",
     "prefer_related_applications": false,
     "icons": [

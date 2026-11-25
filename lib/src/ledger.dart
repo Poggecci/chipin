@@ -104,10 +104,12 @@ final class ExpenseGroup {
     required this.currency,
     Iterable<Member> members = const [],
     Iterable<LedgerEntry> entries = const [],
+    Iterable<String> categories = const [],
     this.isExample = false,
     this.photo,
   }) : members = List.unmodifiable(members),
-       entries = List.unmodifiable(entries);
+       entries = List.unmodifiable(entries),
+       categories = List.unmodifiable(categories);
 
   factory ExpenseGroup.fromJson(Map<String, dynamic> json) => ExpenseGroup(
     id: json['id'] as String,
@@ -119,6 +121,7 @@ final class ExpenseGroup {
     entries: (json['entries'] as List).cast<Map<String, dynamic>>().map(
       LedgerEntry.fromJson,
     ),
+    categories: (json['categories'] as List? ?? []).cast<String>(),
     isExample: json['isExample'] as bool? ?? false,
     photo: json['photo'] as String?,
   );
@@ -128,6 +131,7 @@ final class ExpenseGroup {
   final String currency;
   final List<Member> members;
   final List<LedgerEntry> entries;
+  final List<String> categories;
   final bool isExample;
   final String? photo;
 
@@ -137,6 +141,7 @@ final class ExpenseGroup {
     'currency': currency,
     'members': members.map((person) => person.toJson()).toList(),
     'entries': entries.map((entry) => entry.toJson()).toList(),
+    'categories': categories,
     'isExample': isExample,
     'photo': photo,
   };
@@ -146,6 +151,7 @@ final class ExpenseGroup {
     String? currency,
     Iterable<Member>? members,
     Iterable<LedgerEntry>? entries,
+    Iterable<String>? categories,
     String? photo,
     bool removePhoto = false,
   }) => ExpenseGroup(
@@ -154,6 +160,7 @@ final class ExpenseGroup {
     currency: currency ?? this.currency,
     members: members ?? this.members,
     entries: entries ?? this.entries,
+    categories: categories ?? this.categories,
     isExample: isExample,
     photo: removePhoto ? null : photo ?? this.photo,
   );

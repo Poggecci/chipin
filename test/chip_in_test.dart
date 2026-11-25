@@ -1,4 +1,5 @@
 import 'package:chip_in/src/chip_in.dart';
+import 'package:chip_in/src/group_journal_memory.dart';
 import 'package:chip_in/src/group_store.dart';
 import 'package:chip_in/src/ledger.dart';
 import 'package:flutter/material.dart';
@@ -23,19 +24,15 @@ Future<void> enterAmount(WidgetTester tester, String amount) async {
 }
 
 void main() {
-  testWidgets('Cabin trip settles and restores from the local ledger', (
+  testWidgets('Cabin trip settles, rolls back and restores from history', (
     tester,
   ) async {
     tester.view.devicePixelRatio = 2.75;
     tester.view.physicalSize = const Size(1080, 2088);
     addTearDown(tester.view.resetDevicePixelRatio);
     addTearDown(tester.view.resetPhysicalSize);
-    final local = <String, String>{};
-    GroupStore open() => GroupStore(
-      read: (key) => local[key],
-      write: (key, value) => local[key] = value,
-      watch: false,
-    );
+    final local = MemoryGroupJournal();
+    GroupStore open() => GroupStore(journal: local, watch: false);
     final store = open();
     await tester.pumpWidget(ChipIn(store: store));
     await tapText(tester, 'New group');
@@ -82,6 +79,36 @@ void main() {
     expect(find.text('No payments'), findsOneWidget);
     await tapTooltip(tester, 'Back');
     expect(find.text(r'$0.00'), findsNWidgets(3));
+
+    await tapTooltip(tester, 'More options');
+    await tapText(tester, 'Group history');
+    await tapText(tester, 'Payments');
+    expect(find.text('2 payments added'), findsOneWidget);
+    expect(find.text('Expense added'), findsNothing);
+    await tester.tap(find.text('Restore before').first);
+    await tester.pumpAndSettle();
+    await tapText(tester, 'RESTORE');
+    expect(find.text('Group restored'), findsOneWidget);
+    expect(find.text('2 payments added'), findsOneWidget);
+    expect(store.active!.entries, hasLength(2));
+    await tester.tap(find.text('Restore before').first);
+    await tester.pumpAndSettle();
+    await tapText(tester, 'RESTORE');
+    expect(store.active!.entries, hasLength(4));
+    await tapTooltip(tester, 'Back');
+    expect(find.text(r'$0.00'), findsNWidgets(3));
+
+    await tapTooltip(tester, 'More options');
+    await tapText(tester, 'Archive group');
+    await tapText(tester, 'ARCHIVE');
+    expect(store.active, isNull);
+    await tapText(tester, 'Archived groups');
+    await tapText(tester, 'Cabin trip');
+    expect(find.text('Group archived'), findsOneWidget);
+    await tester.tap(find.text('Restore before').first);
+    await tester.pumpAndSettle();
+    await tapText(tester, 'RESTORE');
+    expect(store.active!.name, 'Cabin trip');
 
     await tester.pumpWidget(const SizedBox.shrink());
     store.dispose();

@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 import 'app_ui.dart';
 import 'device_picker.dart';
@@ -9,12 +9,12 @@ class WelcomePage extends StatelessWidget {
   const WelcomePage({
     super.key,
     required this.onCreate,
-    required this.onJoin,
+    required this.onImport,
     this.onArchived,
   });
 
   final VoidCallback onCreate;
-  final VoidCallback onJoin;
+  final VoidCallback onImport;
   final VoidCallback? onArchived;
 
   @override
@@ -41,7 +41,7 @@ class WelcomePage extends StatelessWidget {
                   ),
                   const SizedBox(height: 19),
                   const Text(
-                    'Do you want to create a new group\nor join an existing one?',
+                    'Create a new group or import\na group file.',
                     textAlign: TextAlign.center,
                     style: TextStyle(
                       color: chipTint,
@@ -60,8 +60,8 @@ class WelcomePage extends StatelessWidget {
                   ),
                   const SizedBox(height: 8),
                   ChipPill(
-                    'Join group',
-                    onJoin,
+                    'Import group',
+                    onImport,
                     width: 112,
                     height: 44,
                     fontSize: 15,
@@ -71,7 +71,9 @@ class WelcomePage extends StatelessWidget {
                     const SizedBox(height: 12),
                     TextButton(
                       onPressed: onArchived,
-                      style: TextButton.styleFrom(foregroundColor: Colors.white),
+                      style: TextButton.styleFrom(
+                        foregroundColor: Colors.white,
+                      ),
                       child: const Text('Archived groups'),
                     ),
                   ],
@@ -114,9 +116,8 @@ class _GroupSetupPageState extends State<_GroupSetupPage> {
   Future<void> _next() async {
     final name = _name.text.trim();
     if (name.isEmpty) {
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(const SnackBar(content: Text('Enter a name')));
+      ScaffoldMessenger.of(context)
+          .showSnackBar(const SnackBar(content: Text('Enter a name')));
       return;
     }
     FocusScope.of(context).unfocus();
@@ -159,7 +160,7 @@ class _GroupSetupPageState extends State<_GroupSetupPage> {
                     autofocus: true,
                     textCapitalization: TextCapitalization.sentences,
                     textInputAction: TextInputAction.next,
-                    onSubmitted: (_) => _next(),
+                    onEditingComplete: _next,
                     textAlign: TextAlign.center,
                     style: const TextStyle(color: chipInk, fontSize: 18),
                     cursorColor: chipAccent,
@@ -286,9 +287,8 @@ class _PeoplePageState extends State<PeoplePage> {
     if (_added.isNotEmpty) {
       Navigator.pop(context, _added);
     } else {
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(const SnackBar(content: Text('No persons')));
+      ScaffoldMessenger.of(context)
+          .showSnackBar(const SnackBar(content: Text('No persons')));
     }
   }
 
@@ -317,7 +317,15 @@ class _PeoplePageState extends State<PeoplePage> {
     super.dispose();
   }
 
-  void _add() {
+  void _submitName() {
+    if (_name.text.trim().isEmpty && _added.isNotEmpty) {
+      _create();
+    } else {
+      _add(keepFocus: true);
+    }
+  }
+
+  void _add({bool keepFocus = false}) {
     final name = _name.text.trim();
     if (name.isEmpty) {
       if (!widget.creating) {
@@ -347,7 +355,7 @@ class _PeoplePageState extends State<PeoplePage> {
       _added.add(person);
       _name.clear();
     });
-    _focus.unfocus();
+    if (!keepFocus) _focus.unfocus();
   }
 
   @override
@@ -375,7 +383,7 @@ class _PeoplePageState extends State<PeoplePage> {
               focusNode: _focus,
               autofocus: true,
               textCapitalization: TextCapitalization.words,
-              textInputAction: TextInputAction.done,
+              textInputAction: TextInputAction.next,
               style: const TextStyle(fontSize: 16),
               cursorColor: chipAccent,
               decoration: const InputDecoration(
@@ -386,7 +394,7 @@ class _PeoplePageState extends State<PeoplePage> {
                 ),
               ),
               onChanged: (_) => setState(() {}),
-              onSubmitted: (_) => _add(),
+              onEditingComplete: _submitName,
             ),
           ),
           if (typed.isNotEmpty) ...[
@@ -500,63 +508,6 @@ class _PeoplePageState extends State<PeoplePage> {
       ),
     ),
   );
-}
-
-class JoinPage extends StatelessWidget {
-  const JoinPage({super.key});
-
-  @override
-  Widget build(BuildContext context) {
-    void offline() => chipNotice(
-      context,
-      'Joining a shared group will be available in a future version.',
-    );
-    return Scaffold(
-      backgroundColor: chipAccent,
-      appBar: ChipHeader(
-        back: true,
-        trailing: ChipHeaderAction('JOIN', offline),
-      ),
-      body: Align(
-        alignment: Alignment.topCenter,
-        child: SizedBox(
-          width: 254,
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              const SizedBox(height: 8),
-              Material(
-                color: chipPaper,
-                elevation: 1,
-                borderRadius: BorderRadius.circular(2),
-                child: TextField(
-                  autofocus: true,
-                  maxLength: 9,
-                  textAlign: TextAlign.center,
-                  textCapitalization: TextCapitalization.characters,
-                  autocorrect: false,
-                  decoration: const InputDecoration(
-                    hintText: 'Group code',
-                    counterText: '',
-                    contentPadding: EdgeInsets.symmetric(
-                      horizontal: 8,
-                      vertical: 16,
-                    ),
-                  ),
-                  onSubmitted: (_) => offline(),
-                ),
-              ),
-              const SizedBox(height: 16),
-              const Text(
-                'Enter the code for your group',
-                style: TextStyle(color: Colors.white, fontSize: 16),
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
 }
 
 Future<String?> editGroupName(BuildContext context, String current) =>

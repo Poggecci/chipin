@@ -286,83 +286,101 @@ class _ContributionsDialogState extends State<_ContributionsDialog> {
   }
 
   @override
-  Widget build(BuildContext context) => _EditorDialog(
-    child: SingleChildScrollView(
-      padding: const EdgeInsets.fromLTRB(12, 10, 12, 4),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          for (final person in widget.people)
-            SizedBox(
-              height: 44,
-              child: Row(
-                children: [
-                  SizedBox(
-                    width: 40,
-                    child: Checkbox(
-                      value: _selected.containsKey(person.id),
-                      activeColor: chipAccent,
-                      side: const BorderSide(color: chipAccent, width: 2),
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(2),
-                      ),
-                      onChanged: (_) => _toggle(person),
-                      visualDensity: VisualDensity.compact,
-                    ),
-                  ),
-                  const SizedBox(width: 4),
-                  Expanded(
-                    child: InkWell(
-                      onTap: () => _toggle(person),
-                      child: Padding(
-                        padding: const EdgeInsets.symmetric(vertical: 10),
-                        child: Text(
-                          person.name,
-                          style: const TextStyle(fontSize: 16, color: _ink),
+  Widget build(BuildContext context) {
+    final inputIds = [
+      for (final person in widget.people)
+        if (_selected.containsKey(person.id) &&
+            _selected.keys.first != person.id)
+          person.id,
+    ];
+    return _EditorDialog(
+      child: FocusTraversalGroup(
+        policy: OrderedTraversalPolicy(),
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.fromLTRB(12, 10, 12, 4),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              for (final person in widget.people)
+                SizedBox(
+                  height: 44,
+                  child: Row(
+                    children: [
+                      SizedBox(
+                        width: 40,
+                        child: Checkbox(
+                          value: _selected.containsKey(person.id),
+                          activeColor: chipAccent,
+                          side: const BorderSide(color: chipAccent, width: 2),
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(2),
+                          ),
+                          onChanged: (_) => _toggle(person),
+                          visualDensity: VisualDensity.compact,
                         ),
                       ),
-                    ),
-                  ),
-                  if (_selected.containsKey(person.id))
-                    Padding(
-                      padding: const EdgeInsets.only(right: 16),
-                      child: _selected.keys.first == person.id
-                          ? const _UnderlinedText(
-                              'Remainder',
-                              color: Color(0xFFBDBDBD),
-                            )
-                          : _InlineNumber(
-                              key: ValueKey(person.id),
-                              amount: amountInput(
-                                _selected[person.id]!,
-                                widget.currency,
-                              ),
-                              prefix: currencySymbol(widget.currency),
-                              digits: currencyDecimals(widget.currency),
-                              onChanged: (value) => _selected[person.id] =
-                                  parseAmount(value, widget.currency) ?? 0,
+                      const SizedBox(width: 4),
+                      Expanded(
+                        child: InkWell(
+                          onTap: () => _toggle(person),
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(vertical: 10),
+                            child: Text(
+                              person.name,
+                              style: const TextStyle(fontSize: 16, color: _ink),
                             ),
-                    ),
-                ],
+                          ),
+                        ),
+                      ),
+                      if (_selected.containsKey(person.id))
+                        Padding(
+                          padding: const EdgeInsets.only(right: 16),
+                          child: _selected.keys.first == person.id
+                              ? const _UnderlinedText(
+                                  'Remainder',
+                                  color: Color(0xFFBDBDBD),
+                                )
+                              : _InlineNumber(
+                                  key: ValueKey(person.id),
+                                  order: inputIds.indexOf(person.id),
+                                  onDone: inputIds.last == person.id
+                                      ? _submit
+                                      : null,
+                                  amount: amountInput(
+                                    _selected[person.id]!,
+                                    widget.currency,
+                                  ),
+                                  prefix: currencySymbol(widget.currency),
+                                  digits: currencyDecimals(widget.currency),
+                                  onChanged: (value) => _selected[person.id] =
+                                      parseAmount(value, widget.currency) ?? 0,
+                                ),
+                        ),
+                    ],
+                  ),
+                ),
+              if (_error != null)
+                Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 12,
+                    vertical: 6,
+                  ),
+                  child: Text(
+                    _error!,
+                    style: const TextStyle(color: Color(0xFFB3261E)),
+                  ),
+                ),
+              const SizedBox(height: 8),
+              Align(
+                alignment: Alignment.centerRight,
+                child: _DialogAction('DONE', onPressed: _submit),
               ),
-            ),
-          if (_error != null)
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-              child: Text(
-                _error!,
-                style: const TextStyle(color: Color(0xFFB3261E)),
-              ),
-            ),
-          const SizedBox(height: 8),
-          Align(
-            alignment: Alignment.centerRight,
-            child: _DialogAction('DONE', onPressed: _submit),
+            ],
           ),
-        ],
+        ),
       ),
-    ),
-  );
+    );
+  }
 }
 
 class _UnderlinedText extends StatelessWidget {
@@ -383,6 +401,8 @@ class _UnderlinedText extends StatelessWidget {
 class _InlineNumber extends StatefulWidget {
   const _InlineNumber({
     super.key,
+    required this.order,
+    this.onDone,
     required this.amount,
     required this.onChanged,
     this.width = 64,
@@ -393,6 +413,8 @@ class _InlineNumber extends StatefulWidget {
   });
 
   final String amount;
+  final int order;
+  final VoidCallback? onDone;
   final ValueChanged<String> onChanged;
   final double width;
   final String prefix;
@@ -424,42 +446,49 @@ class _InlineNumberState extends State<_InlineNumber> {
   }
 
   @override
-  Widget build(BuildContext context) => SizedBox(
-    width: widget.width,
-    child: TextField(
-      controller: _editor,
-      focusNode: _focus,
-      textAlign: TextAlign.right,
-      onTap: () => _editor.selection = TextSelection(
-        baseOffset: 0,
-        extentOffset: _editor.text.length,
-      ),
-      inputFormatters: [_decimalFormatter(widget.digits)],
-      keyboardType: const TextInputType.numberWithOptions(decimal: true),
-      cursorColor: chipAccent,
-      style: TextStyle(
-        fontSize: 16,
-        color: _ink,
-        fontWeight: widget.bold ? FontWeight.w500 : null,
-      ),
-      decoration: InputDecoration(
-        prefixText: widget.prefix,
-        suffixText: widget.suffix,
-        prefixStyle: TextStyle(
+  Widget build(BuildContext context) => FocusTraversalOrder(
+    order: NumericFocusOrder(widget.order.toDouble()),
+    child: SizedBox(
+      width: widget.width,
+      child: TextField(
+        controller: _editor,
+        focusNode: _focus,
+        textAlign: TextAlign.right,
+        onTap: () => _editor.selection = TextSelection(
+          baseOffset: 0,
+          extentOffset: _editor.text.length,
+        ),
+        inputFormatters: [_decimalFormatter(widget.digits)],
+        keyboardType: const TextInputType.numberWithOptions(decimal: true),
+        textInputAction: widget.onDone == null
+            ? TextInputAction.next
+            : TextInputAction.done,
+        onEditingComplete: widget.onDone,
+        cursorColor: chipAccent,
+        style: TextStyle(
           fontSize: 16,
           color: _ink,
           fontWeight: widget.bold ? FontWeight.w500 : null,
         ),
-        isDense: true,
-        contentPadding: const EdgeInsets.only(bottom: 2),
-        enabledBorder: const UnderlineInputBorder(
-          borderSide: BorderSide(color: Color(0xFF9E9E9E)),
+        decoration: InputDecoration(
+          prefixText: widget.prefix,
+          suffixText: widget.suffix,
+          prefixStyle: TextStyle(
+            fontSize: 16,
+            color: _ink,
+            fontWeight: widget.bold ? FontWeight.w500 : null,
+          ),
+          isDense: true,
+          contentPadding: const EdgeInsets.only(bottom: 2),
+          enabledBorder: const UnderlineInputBorder(
+            borderSide: BorderSide(color: Color(0xFF9E9E9E)),
+          ),
+          focusedBorder: const UnderlineInputBorder(
+            borderSide: BorderSide(color: chipAccent, width: 2),
+          ),
         ),
-        focusedBorder: const UnderlineInputBorder(
-          borderSide: BorderSide(color: chipAccent, width: 2),
-        ),
+        onChanged: widget.onChanged,
       ),
-      onChanged: widget.onChanged,
     ),
   );
 }

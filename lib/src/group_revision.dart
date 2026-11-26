@@ -1,172 +1,173 @@
-import 'dart:convert';
-
 import 'package:flutter/foundation.dart';
 
 import 'ledger.dart';
+import 'ledger_codec.dart';
+import 'proto/ledger.pb.dart' as pb;
 
-typedef RecordData = Map<String, dynamic>;
-
-/// One group action in the journal. Edits carry only the changed fields and
-/// entries. A restore uses the same patch format and records its source.
 final class GroupRevision {
-  GroupRevision(this.sequence, this._data);
+  GroupRevision(this.sequence, pb.Revision data) : data = data..freeze();
 
   final int sequence;
-  final RecordData _data;
+  final pb.Revision data;
 
-  String get title => _data['title'] as String;
-  DateTime? get recordedAt => switch (_data['recordedAt']) {
-    final String value => DateTime.parse(value),
-    _ => null,
-  };
-  List<String> get details => (_data['details'] as List? ?? []).cast<String>();
-  bool get includesPayments => _data['payments'] == true;
-  bool get isImport => _data['imported'] == true;
+  String get title => data.title;
+  DateTime? get recordedAt =>
+      data.hasRecordedAt() ? DateTime.parse(data.recordedAt) : null;
+  List<String> get details => data.details;
+  bool get includesPayments => data.payments;
 
   void applyTo(GroupProjection state) {
-    if (_data['patch'] case final RecordData patch) state.apply(patch);
-    if (_data['archived'] case final bool archived) state.archived = archived;
+    if (data.hasPatch()) state.apply(data.patch);
+    if (data.hasArchived()) state.archived = data.archived;
   }
 
-  GroupProjection startGroup() =>
-      GroupProjection(ExpenseGroup.fromJson(_data['group'] as RecordData));
+  GroupProjection startGroup(String id) =>
+      GroupProjection(decodeGroup(id, data.start))..archived = data.archived;
 }
 
-/// Mutable replay state. The UI reads a cached immutable group snapshot.
+/// Replays changes into cached immutable snapshots for the UI.
 final class GroupProjection {
-  GroupProjection(ExpenseGroup group)
-    : _id = group.id,
-      _name = group.name,
-      _currency = group.currency,
-      _isExample = group.isExample,
-      _photo = group.photo,
-      _categories = group.categories,
-      _members = {for (final member in group.members) member.id: member},
-      _entries = {for (final entry in group.entries) entry.id: entry},
-      _snapshot = group;
+  GroupProjection(this.group);
 
-  final String _id;
-  String _name;
-  String _currency;
-  final bool _isExample;
-  String? _photo;
-  List<String> _categories;
-  Map<String, Member> _members;
-  Map<String, LedgerEntry> _entries;
-  ExpenseGroup? _snapshot;
+  ExpenseGroup group;
   bool archived = false;
 
-  ExpenseGroup get group => _snapshot ??= ExpenseGroup(
-    id: _id,
-    name: _name,
-    currency: _currency,
-    isExample: _isExample,
-    photo: _photo,
-    categories: _categories,
-    members: _members.values,
-    entries: _entries.values,
-  );
-
-  void apply(RecordData patch) {
-    _snapshot = null;
-    _name = patch['name'] as String? ?? _name;
-    _currency = patch['currency'] as String? ?? _currency;
-    if (patch.containsKey('photo')) _photo = patch['photo'] as String?;
-    if (patch['categories'] case final List categories) {
-      _categories = categories.cast<String>();
-    }
-    if (patch['members'] case final RecordData members) {
-      _members = _applyItems(_members, members, Member.fromJson);
-    }
-    if (patch['entries'] case final RecordData entries) {
-      _entries = _applyItems(_entries, entries, LedgerEntry.fromJson);
-    }
+  void apply(pb.GroupPatch patch) {
+    group = group.copyWith(
+      name: patch.hasName() ? patch.name : null,
+      currency: patch.hasCurrency() ? patch.currency : null,
+      photo: patch.hasPhotoPng() ? decodePhoto(patch.photoPng) : null,
+      removePhoto: patch.removePhoto,
+      categories: patch.hasCategories() ? patch.categories.values : null,
+      members: patch.hasMembers()
+          ? _applyItems(
+              group.members,
+              (member) => member.id,
+              patch.members.upsert.map(decodeMember),
+              patch.members.remove,
+              patch.members.hasOrder() ? patch.members.order.values : null,
+            )
+          : null,
+      entries: patch.hasEntries()
+          ? _applyItems(
+              group.entries,
+              (entry) => entry.id,
+              patch.entries.upsert.map(decodeEntry),
+              patch.entries.remove,
+              patch.entries.hasOrder() ? patch.entries.order.values : null,
+            )
+          : null,
+    );
   }
 }
 
-Map<String, T> _applyItems<T extends Object>(
-  Map<String, T> current,
-  RecordData patch,
-  T Function(RecordData) decode,
+Iterable<T> _applyItems<T>(
+  List<T> current,
+  String Function(T) idOf,
+  Iterable<T> upsert,
+  List<String> remove,
+  List<String>? order,
 ) {
-  final updates = (patch['items'] as Map).cast<String, RecordData?>();
-  for (final entry in updates.entries) {
-    final value = entry.value;
-    if (value == null) {
-      current.remove(entry.key);
-    } else {
-      current[entry.key] = decode(value);
-    }
+  final items = {for (final item in current) idOf(item): item};
+  for (final id in remove) {
+    items.remove(id);
   }
-  final order = patch['order'] as List?;
-  return order == null
-      ? current
-      : {for (final id in order.cast<String>()) id: current[id]!};
+  for (final item in upsert) {
+    items[idOf(item)] = item;
+  }
+  if (order == null) return items.values;
+  final ids = order.toSet();
+  if (ids.length != order.length ||
+      ids.length != items.length ||
+      !ids.every(items.containsKey)) {
+    throw const FormatException('Invalid group item order');
+  }
+  return order.map((id) => items[id]!);
 }
 
-RecordData _diffItems<T>(
+({List<P> upsert, List<String> remove, pb.StringList? order}) _diffItems<T, P>(
   List<T> before,
   List<T> after,
   String Function(T) idOf,
-  Map<String, Object?> Function(T) encode,
+  P Function(T) encode,
 ) {
-  if (listEquals(before, after)) return {};
   final previous = {for (final item in before) idOf(item): item};
   final next = {for (final item in after) idOf(item): item};
-  final updates = <String, Object?>{};
+  final upsert = <P>[];
   for (final item in next.entries) {
     final old = previous[item.key];
     if (identical(old, item.value)) continue;
     final data = encode(item.value);
-    // Map iteration order is significant for rounding the entry splits.
-    if (old == null || jsonEncode(encode(old)) != jsonEncode(data)) {
-      updates[item.key] = data;
-    }
+    if (old == null || encode(old) != data) upsert.add(data);
   }
-  for (final id in previous.keys) {
-    if (!next.containsKey(id)) updates[id] = null;
-  }
+  final remove = previous.keys.where((id) => !next.containsKey(id)).toList();
   final usualOrder = [
     ...previous.keys.where(next.containsKey),
     ...next.keys.where((id) => !previous.containsKey(id)),
   ];
   final order = next.keys.toList();
-  final reordered = !listEquals(usualOrder, order);
-  if (updates.isEmpty && !reordered) return {};
-  return {'items': updates, if (reordered) 'order': order};
+  return (
+    upsert: upsert,
+    remove: remove,
+    order: listEquals(usualOrder, order) ? null : pb.StringList(values: order),
+  );
 }
 
-RecordData groupPatch(ExpenseGroup before, ExpenseGroup after) {
+pb.GroupPatch groupPatch(ExpenseGroup before, ExpenseGroup after) {
   final members = _diffItems(
     before.members,
     after.members,
     (m) => m.id,
-    (m) => m.toJson(),
+    encodeMember,
   );
   final entries = _diffItems(
     before.entries,
     after.entries,
     (e) => e.id,
-    (e) => e.toJson(),
+    encodeEntry,
   );
-  return {
-    if (before.name != after.name) 'name': after.name,
-    if (before.currency != after.currency) 'currency': after.currency,
-    if (before.photo != after.photo) 'photo': after.photo,
-    if (!listEquals(before.categories, after.categories))
-      'categories': after.categories,
-    if (members.isNotEmpty) 'members': members,
-    if (entries.isNotEmpty) 'entries': entries,
-  };
+  return pb.GroupPatch(
+    name: before.name != after.name ? after.name : null,
+    currency: before.currency != after.currency ? after.currency : null,
+    photoPng: before.photo != after.photo && after.photo != null
+        ? encodePhoto(after.photo!)
+        : null,
+    removePhoto: before.photo != null && after.photo == null ? true : null,
+    categories: listEquals(before.categories, after.categories)
+        ? null
+        : pb.StringList(values: after.categories),
+    members:
+        members.upsert.isEmpty &&
+            members.remove.isEmpty &&
+            members.order == null
+        ? null
+        : pb.MemberChanges(
+            upsert: members.upsert,
+            remove: members.remove,
+            order: members.order,
+          ),
+    entries:
+        entries.upsert.isEmpty &&
+            entries.remove.isEmpty &&
+            entries.order == null
+        ? null
+        : pb.EntryChanges(
+            upsert: entries.upsert,
+            remove: entries.remove,
+            order: entries.order,
+          ),
+  );
 }
 
 ({String title, List<String> details, bool payments}) describeGroupPatch(
   ExpenseGroup before,
   ExpenseGroup after,
-  RecordData patch,
+  pb.GroupPatch patch,
 ) {
-  final entryChanges = (patch['entries'] as RecordData?)?['items'] as Map?;
-  final entryIds = entryChanges?.keys.toSet() ?? const {};
+  final entryIds = {
+    ...patch.entries.remove,
+    ...patch.entries.upsert.map((entry) => entry.id),
+  };
   final oldEntries = {
     for (final entry in before.entries)
       if (entryIds.contains(entry.id)) entry.id: entry,
@@ -181,16 +182,16 @@ RecordData groupPatch(ExpenseGroup before, ExpenseGroup after) {
   ].any((entry) => entry.kind == EntryKind.payment);
   String title;
   List<String> details;
-  if (patch.containsKey('currency')) {
+  if (patch.hasCurrency()) {
     title = 'Group currency changed';
     details = ['${before.currency} → ${after.currency}'];
-  } else if (patch.containsKey('name')) {
+  } else if (patch.hasName()) {
     title = 'Group renamed';
     details = ['${before.name} → ${after.name}'];
-  } else if (patch.containsKey('photo')) {
+  } else if (patch.hasPhotoPng() || patch.removePhoto) {
     title = after.photo == null ? 'Group photo removed' : 'Group photo saved';
     details = [];
-  } else if (patch.containsKey('members')) {
+  } else if (patch.hasMembers()) {
     final old = {for (final member in before.members) member.id: member.name};
     final next = {for (final member in after.members) member.id: member.name};
     final added = next.keys.where((id) => !old.containsKey(id)).toList();
@@ -208,7 +209,7 @@ RecordData groupPatch(ExpenseGroup before, ExpenseGroup after) {
           if (old[id] != next[id]) '${old[id]} → ${next[id]}',
       ];
     }
-  } else if (patch.containsKey('categories')) {
+  } else if (patch.hasCategories()) {
     final added = after.categories.where(
       (name) => !before.categories.contains(name),
     );

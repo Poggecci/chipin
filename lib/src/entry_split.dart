@@ -233,169 +233,159 @@ class _SplitDialogState extends State<_SplitDialog> {
     final currency = widget.currency;
     final amounts = _amountOverrides();
     final percentages = _percentOverrides();
-    final keyboard = MediaQuery.viewInsetsOf(context).bottom;
+    final selectedPeople = widget.people
+        .where((person) => _weights.containsKey(person.id))
+        .toList();
     return PopScope<_SplitResult>(
       canPop: widget.readOnly,
       onPopInvokedWithResult: (didPop, _) {
         if (!didPop && !widget.readOnly) _submit();
       },
-      child: AnimatedPadding(
+      child: Dialog(
         key: const Key('entry-split-dialog'),
-        duration: const Duration(milliseconds: 120),
-        padding: EdgeInsets.only(bottom: keyboard),
-        child: Stack(
-          children: [
-            Positioned.fill(
-              bottom: widget.readOnly ? 0 : 124,
-              child: Center(
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 16,
-                    vertical: 8,
-                  ),
-                  child: Material(
-                    color: Colors.white,
-                    surfaceTintColor: Colors.white,
-                    elevation: 24,
-                    borderRadius: BorderRadius.circular(2),
-                    child: SizedBox(
-                      width: 280,
-                      child: SingleChildScrollView(
-                        padding: const EdgeInsets.fromLTRB(12, 12, 12, 7),
-                        child: Column(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            ConstrainedBox(
-                              constraints: const BoxConstraints(minHeight: 110),
-                              child: _equal
-                                  ? Center(
-                                      child: Column(
-                                        mainAxisSize: MainAxisSize.min,
-                                        children: [
-                                          Text(
-                                            formatMoney(
-                                              _defaultShare(
-                                                widget.people.length,
-                                              ),
-                                              currency,
-                                            ),
-                                            style: const TextStyle(
-                                              fontSize: 16,
-                                              fontWeight: FontWeight.w500,
-                                              color: _ink,
-                                            ),
-                                          ),
-                                          const Text(
-                                            'for each',
-                                            style: TextStyle(
-                                              fontSize: 14,
-                                              color: Color(0xFF9E9E9E),
-                                            ),
-                                          ),
-                                        ],
-                                      ),
-                                    )
-                                  : Column(
-                                      children: [
-                                        for (final person in widget.people)
-                                          if (_weights.containsKey(person.id))
-                                            _splitRow(
-                                              person,
-                                              amounts,
-                                              percentages,
-                                            ),
-                                      ],
-                                    ),
-                            ),
-                            if (_error != null)
-                              Padding(
-                                padding: const EdgeInsets.fromLTRB(
-                                  12,
-                                  8,
-                                  12,
-                                  0,
+        backgroundColor: chipPaper,
+        surfaceTintColor: Colors.transparent,
+        elevation: 8,
+        clipBehavior: Clip.antiAlias,
+        insetPadding: const EdgeInsets.symmetric(horizontal: 20, vertical: 16),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+        child: SizedBox(
+          width: 340,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Flexible(
+                child: SingleChildScrollView(
+                  keyboardDismissBehavior:
+                      ScrollViewKeyboardDismissBehavior.onDrag,
+                  padding: const EdgeInsets.fromLTRB(16, 16, 16, 0),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      if (_equal)
+                        Padding(
+                          padding: const EdgeInsets.only(bottom: 12),
+                          child: Column(
+                            children: [
+                              Text(
+                                formatMoney(
+                                  _defaultShare(widget.people.length),
+                                  currency,
                                 ),
-                                child: Text(
-                                  _error!,
-                                  style: const TextStyle(
-                                    color: Color(0xFFB3261E),
-                                  ),
+                                style: const TextStyle(
+                                  fontSize: 24,
+                                  fontWeight: FontWeight.w600,
+                                  color: chipInk,
                                 ),
                               ),
-                            Align(
-                              alignment: Alignment.centerRight,
-                              child: _DialogAction(
-                                'DONE',
-                                onPressed: widget.readOnly
-                                    ? () => Navigator.of(context).pop()
-                                    : _submit,
+                              const Text(
+                                'for each',
+                                style: TextStyle(color: chipMuted),
                               ),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-            ),
-            if (!widget.readOnly)
-              Align(
-                alignment: Alignment.bottomCenter,
-                child: Padding(
-                  padding: const EdgeInsets.only(
-                    bottom: 24,
-                    left: 12,
-                    right: 12,
-                  ),
-                  child: SingleChildScrollView(
-                    scrollDirection: Axis.horizontal,
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        for (final person in widget.people)
-                          _SplitChip(
-                            title: person.name,
-                            content:
-                                person.name.characters.firstOrNull
-                                    ?.toUpperCase() ??
-                                '?',
-                            selected:
-                                !_equal && _weights.containsKey(person.id),
-                            onPressed: () => _select(person),
+                            ],
                           ),
-                        _SplitChip(
-                          title: _percentageMode ? 'Share' : 'Percent',
-                          content: _percentageMode ? '123' : '%',
-                          onPressed: () {
-                            FocusScope.of(context).unfocus();
-                            setState(() {
-                              _percentageMode = !_percentageMode;
-                              _error = null;
-                              _weights.updateAll(
-                                (id, weight) => _percentageMode
-                                    ? 1
-                                    : _shareWeights[id] ?? 1,
-                              );
-                            });
-                          },
+                        )
+                      else
+                        FocusTraversalGroup(
+                          policy: OrderedTraversalPolicy(),
+                          child: Column(
+                            children: [
+                              for (final (index, person)
+                                  in selectedPeople.indexed)
+                                _splitRow(
+                                  person,
+                                  amounts,
+                                  percentages,
+                                  index: index,
+                                  last: index == selectedPeople.length - 1,
+                                ),
+                            ],
+                          ),
                         ),
-                      ],
-                    ),
+                      if (!widget.readOnly)
+                        Padding(
+                          padding: const EdgeInsets.only(top: 4),
+                          child: Wrap(
+                            spacing: 8,
+                            crossAxisAlignment: WrapCrossAlignment.center,
+                            children: [
+                              for (final person in widget.people)
+                                FilterChip(
+                                  label: Text(
+                                    person.name,
+                                    overflow: TextOverflow.ellipsis,
+                                  ),
+                                  selected:
+                                      !_equal &&
+                                      _weights.containsKey(person.id),
+                                  backgroundColor: chipBackground,
+                                  selectedColor: chipTint,
+                                  onSelected: (_) => _select(person),
+                                ),
+                              ActionChip(
+                                backgroundColor: chipPaper,
+                                side: const BorderSide(color: chipTint),
+                                labelStyle: const TextStyle(color: chipAccent),
+                                label: Text(
+                                  _percentageMode
+                                      ? 'Use shares'
+                                      : 'Use percentages',
+                                ),
+                                onPressed: _toggleMode,
+                              ),
+                            ],
+                          ),
+                        ),
+                      if (_error case final error?)
+                        Padding(
+                          padding: const EdgeInsets.only(top: 8),
+                          child: Text(
+                            error,
+                            style: const TextStyle(color: Color(0xFFB3261E)),
+                          ),
+                        ),
+                    ],
                   ),
                 ),
               ),
-          ],
+              Padding(
+                padding: const EdgeInsets.fromLTRB(12, 4, 12, 8),
+                child: Align(
+                  alignment: Alignment.centerRight,
+                  child: _DialogAction(
+                    'DONE',
+                    onPressed: widget.readOnly
+                        ? () => Navigator.of(context).pop()
+                        : _submit,
+                  ),
+                ),
+              ),
+            ],
+          ),
         ),
       ),
     );
   }
 
+  void _toggleMode() {
+    FocusScope.of(context).unfocus();
+    setState(() {
+      _percentageMode = !_percentageMode;
+      _error = null;
+      _weights.updateAll(
+        (id, weight) => _percentageMode ? 1 : _shareWeights[id] ?? 1,
+      );
+    });
+  }
+
   Widget _splitRow(
     Member person,
     Map<String, int> amounts,
-    Map<String, int> percentages,
-  ) {
+    Map<String, int> percentages, {
+    required int index,
+    required bool last,
+  }) {
     final id = person.id;
     final amount = amounts[id] ?? _shareOf(id, amounts, widget.total).round();
     final percentage =
@@ -421,11 +411,14 @@ class _SplitDialogState extends State<_SplitDialog> {
             Expanded(
               child: Text(
                 person.name,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
                 style: const TextStyle(fontSize: 16, color: _ink),
               ),
             ),
             _InlineNumber(
               key: ValueKey('share-$id-$_percentageMode'),
+              order: index * 2,
               width: _percentageMode ? 46 : 26,
               amount: weight,
               suffix: _percentageMode ? '%' : '',
@@ -436,6 +429,8 @@ class _SplitDialogState extends State<_SplitDialog> {
             const SizedBox(width: 8),
             _InlineNumber(
               key: ValueKey('split-amount-$id'),
+              order: index * 2 + 1,
+              onDone: last ? _submit : null,
               width: 57,
               amount: amountInput(amount, widget.currency),
               prefix: currencySymbol(widget.currency),
@@ -447,68 +442,4 @@ class _SplitDialogState extends State<_SplitDialog> {
       ),
     );
   }
-}
-
-class _SplitChip extends StatelessWidget {
-  const _SplitChip({
-    required this.title,
-    required this.content,
-    this.selected = false,
-    required this.onPressed,
-  });
-  final String title;
-  final String content;
-  final bool selected;
-  final VoidCallback onPressed;
-
-  @override
-  Widget build(BuildContext context) => Padding(
-    padding: const EdgeInsets.symmetric(horizontal: 6),
-    child: SizedBox(
-      width: 64,
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Text(
-            title,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: const TextStyle(fontSize: 12, color: Color(0xFFD1D1D1)),
-          ),
-          const SizedBox(height: 6),
-          Semantics(
-            button: true,
-            label: title,
-            selected: selected,
-            child: Material(
-              color: Colors.white,
-              clipBehavior: Clip.antiAlias,
-              shape: CircleBorder(
-                side: selected
-                    ? const BorderSide(width: 3, color: chipAccent)
-                    : BorderSide.none,
-              ),
-              child: InkWell(
-                onTap: onPressed,
-                child: SizedBox(
-                  width: 64,
-                  height: 64,
-                  child: Center(
-                    child: Text(
-                      content,
-                      style: const TextStyle(
-                        fontSize: 14,
-                        color: _ink,
-                        fontWeight: FontWeight.w600,
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-            ),
-          ),
-        ],
-      ),
-    ),
-  );
 }

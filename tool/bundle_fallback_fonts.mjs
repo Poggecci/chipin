@@ -5,11 +5,14 @@ import { dirname, join } from "node:path";
 const FONT_ORIGIN = "https://fonts.gstatic.com/s/";
 const FONT_LICENSES = "https://raw.githubusercontent.com/google/fonts/main/ofl/";
 
-export async function bundleFallbackFonts(release, cache) {
+export async function bundleFallbackFonts(release, cache, variant) {
   // Flutter embeds the versioned font paths for its Unicode fallback resolver.
   // Mirror that exact set so user-entered names render offline in every script.
-  const bundle = await readFile(join(release, "main.dart.js"), "utf8");
-  const urls = new Set(bundle.match(/(?:noto[a-z0-9]*|roboto)\/v\d+\/[A-Za-z0-9._-]+\.woff2/g));
+  const files = variant === "wasm" ? ["main.dart.js", "main.dart.wasm"] : ["main.dart.js"];
+  const bundles = await Promise.all(files.map((file) => readFile(join(release, file), "latin1")));
+  const urls = new Set(bundles.flatMap((bundle) =>
+    bundle.match(/(?:noto[a-z0-9]*|roboto)\/v\d+\/[A-Za-z0-9._-]+\.woff2/g) ?? [],
+  ));
   if (urls.size === 0) throw new Error("Could not find Flutter's fallback font paths.");
 
   const fonts = JSON.parse(await readFile(join(release, "assets", "FontManifest.json"), "utf8"));

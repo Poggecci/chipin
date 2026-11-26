@@ -1,10 +1,19 @@
 import 'dart:async';
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
 
-import 'app_ui.dart' show chipNotice, chipAccent, chipTint, pickCurrency;
+import 'app_ui.dart'
+    show
+        chipAccent,
+        chipBackground,
+        chipInk,
+        chipMuted,
+        chipNotice,
+        chipPaper,
+        chipTint,
+        pickCurrency;
 import 'exchange_rates.dart';
 import 'group_store.dart';
 import 'ledger.dart';
@@ -692,7 +701,7 @@ class _EntryEditorState extends State<_EntryEditor> {
       border: InputBorder.none,
       contentPadding: EdgeInsets.zero,
     ),
-    onSubmitted: (_) => _focusAmount(),
+    onEditingComplete: _focusAmount,
   );
 
   Widget _buildAmountInput() {

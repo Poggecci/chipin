@@ -44,14 +44,15 @@ Future<String?> pickGroupPhoto({bool camera = false}) async {
     }.toJS,
   );
   web.document.body?.appendChild(input);
+  final web.File? file;
   try {
     input.click();
-    final file = await selection.future;
-    if (file == null) return null;
-    return _imageData(file);
+    file = await selection.future;
   } finally {
     input.remove();
   }
+  if (file == null) return null;
+  return _imageData(file);
 }
 
 Future<String> _imageData(web.File file) async {

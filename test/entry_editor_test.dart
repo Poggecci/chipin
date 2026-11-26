@@ -2,7 +2,7 @@ import 'package:chip_in/src/app_ui.dart';
 import 'package:chip_in/src/entry_editor.dart';
 import 'package:chip_in/src/exchange_rates.dart';
 import 'package:chip_in/src/ledger.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 final _group = ExpenseGroup(
@@ -88,7 +88,7 @@ void main() {
     await _tap(tester, 'For');
     expect(find.text(r'$9.18'), findsOneWidget);
     expect(find.text('for each'), findsOneWidget);
-    await tester.tap(find.text('C'));
+    await tester.tap(find.widgetWithText(FilterChip, 'Casey'));
     await tester.pumpAndSettle();
     await _tap(tester, 'DONE');
     await _tap(tester, 'SAVE');
@@ -115,7 +115,8 @@ void main() {
         matching: find.byType(TextField),
       );
       await tester.enterText(amount, '2.12');
-      await _tap(tester, 'DONE');
+      await tester.testTextInput.receiveAction(TextInputAction.done);
+      await tester.pumpAndSettle();
       await _tap(tester, 'SAVE');
 
       expect(saved?.paidBy, {'alex': 988, 'blair': 212});
@@ -127,37 +128,69 @@ void main() {
     },
   );
 
-  testWidgets('split dock switches between percentage and share inputs', (
-    tester,
-  ) async {
-    LedgerEntry? saved;
-    await _start(tester, onClosed: (entry) => saved = entry);
-    await _enterAmount(tester, '2.00');
-    await _tap(tester, 'By');
-    await _tap(tester, 'Alex');
-    await _tap(tester, 'For');
-    await _tap(tester, 'A');
-    await _tap(tester, 'B');
-    final percentageInput = find.descendant(
-      of: find.byKey(const ValueKey('share-alex-true')),
-      matching: find.byType(TextField),
-    );
-    expect(tester.widget<TextField>(percentageInput).controller?.text, '50');
+  testWidgets(
+    'split dialog keeps people beside the inputs and switches split modes',
+    (tester) async {
+      LedgerEntry? saved;
+      await _start(tester, onClosed: (entry) => saved = entry);
+      await _enterAmount(tester, '2.00');
+      await _tap(tester, 'By');
+      await _tap(tester, 'Alex');
+      await _tap(tester, 'For');
+      final split = find.byKey(const Key('entry-split-dialog'));
+      final people = find.descendant(
+        of: split,
+        matching: find.byType(FilterChip),
+      );
+      final summary = find.descendant(
+        of: split,
+        matching: find.text('for each'),
+      );
+      expect(
+        tester.getTopLeft(people.first).dy - tester.getBottomLeft(summary).dy,
+        lessThan(32),
+      );
+      await tester.tap(find.widgetWithText(FilterChip, 'Alex'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(FilterChip, 'Blair'));
+      await tester.pumpAndSettle();
+      final percentageInput = find.descendant(
+        of: find.byKey(const ValueKey('share-alex-true')),
+        matching: find.byType(TextField),
+      );
+      expect(tester.widget<TextField>(percentageInput).controller?.text, '50');
 
-    await _tap(tester, '123');
-    final shareInput = find.descendant(
-      of: find.byKey(const ValueKey('share-alex-false')),
-      matching: find.byType(TextField),
-    );
-    expect(tester.widget<TextField>(shareInput).controller?.text, '1');
-    await tester.enterText(shareInput, '2');
-    await tester.pumpAndSettle();
-    await _tap(tester, 'DONE');
-    await _tap(tester, 'SAVE');
+      await _tap(tester, 'Use shares');
+      final shareInput = find.descendant(
+        of: find.byKey(const ValueKey('share-alex-false')),
+        matching: find.byType(TextField),
+      );
+      expect(tester.widget<TextField>(shareInput).controller?.text, '1');
+      await tester.enterText(shareInput, '2');
+      await tester.pumpAndSettle();
+      for (final key in [
+        'split-amount-alex',
+        'share-blair-false',
+        'split-amount-blair',
+      ]) {
+        await tester.testTextInput.receiveAction(TextInputAction.next);
+        await tester.pumpAndSettle();
+        final field = tester.widget<TextField>(
+          find.descendant(
+            of: find.byKey(ValueKey(key)),
+            matching: find.byType(TextField),
+          ),
+        );
+        expect(field.focusNode!.hasFocus, isTrue);
+      }
+      await tester.testTextInput.receiveAction(TextInputAction.done);
+      await tester.pumpAndSettle();
+      await _tap(tester, 'SAVE');
 
-    expect(saved?.beneficiaries, {'alex': 2, 'blair': 1});
-    expect(saved?.owedInGroupCurrency, {'alex': 133, 'blair': 67});
-  });
+      expect(saved?.beneficiaries, {'alex': 2, 'blair': 1});
+      expect(saved?.owedInGroupCurrency, {'alex': 133, 'blair': 67});
+    },
+  );
 
   testWidgets('chooses a past date and converts foreign currency offline', (
     tester,

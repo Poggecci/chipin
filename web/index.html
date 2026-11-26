@@ -12,11 +12,45 @@
   <link rel="icon" type="image/png" href="favicon.png">
   <link rel="manifest" href="manifest.json">
   <title>ChipIn</title>
-  <style>body { margin: 0; background: #6243a6; }</style>
+  <style>
+    body { margin: 0; background: #6243a6; }
+    #chipin-startup {
+      position: fixed;
+      inset: 0;
+      z-index: 1;
+      display: grid;
+      place-content: center;
+      gap: 0.75rem;
+      padding: 1.5rem;
+      background: #6243a6;
+      color: white;
+      font: 1rem system-ui, sans-serif;
+      text-align: center;
+    }
+    #chipin-startup progress { width: min(15rem, 70vw); accent-color: white; }
+    #chipin-startup button {
+      justify-self: center;
+      padding: 0.65rem 1rem;
+      border: 0;
+      border-radius: 1.5rem;
+      background: white;
+      color: #4e3288;
+      font: inherit;
+      cursor: pointer;
+    }
+    #chipin-startup[hidden], #chipin-startup [hidden] { display: none; }
+    noscript { color: white; font: 1rem system-ui, sans-serif; }
+  </style>
 </head>
 <body>
   <noscript>ChipIn requires JavaScript to track and split expenses.</noscript>
+  <div id="chipin-startup" hidden>
+    <span id="chipin-status" role="status">Loading ChipIn…</span>
+    <progress id="chipin-progress" aria-label="ChipIn startup"></progress>
+    <button id="chipin-open" type="button" hidden>Open ChipIn</button>
+    <button id="chipin-retry" type="button" hidden>Reload</button>
+  </div>
   <!-- CHIPIN_PWA_STARTUP -->
-  <script src="flutter_bootstrap.js" async></script>
+  <script>{{flutter_bootstrap_js}}</script>
 </body>
 </html>

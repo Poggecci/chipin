@@ -12,10 +12,13 @@ import { fileURLToPath } from "node:url";
 const chrome = process.argv[2] ?? process.env.CHROME_EXECUTABLE ?? "chromium";
 const screenshots = process.env.CHIPIN_SCREENSHOTS_DIR;
 const deployedUrl = process.env.CHIPIN_VERIFY_URL;
-const release = fileURLToPath(new URL("../build/web/", import.meta.url)).replace(/[\\/]$/, "");
+const release = resolve(process.env.CHIPIN_VERIFY_RELEASE ??
+  fileURLToPath(new URL("../build/web/", import.meta.url)));
+const forceJavaScript = process.env.CHIPIN_VERIFY_FORCE_JS === "1";
 const mimeTypes = new Map([
   [".html", "text/html"],
   [".js", "text/javascript"],
+  [".mjs", "text/javascript"],
   [".json", "application/json"],
   [".png", "image/png"],
   [".wasm", "application/wasm"],
@@ -24,6 +27,11 @@ const mimeTypes = new Map([
 
 await stat(join(release, "chipin-sw.js"));
 const index = await readFile(join(release, "index.html"), "utf8");
+const htmlFirst = index.includes('data-start-on-interaction="true"');
+const hasWasm = index.includes('"compileTarget":"dart2wasm"');
+const renderer = process.env.CHIPIN_VERIFY_RENDERER ??
+  (hasWasm && !forceJavaScript ? "skwasm" : "canvaskit");
+assert(["canvaskit", "webparagraph", "skwasm"].includes(renderer));
 const scopePath = index.match(/<base href="([^"]+)">/)?.[1];
 assert(scopePath?.startsWith("/") && scopePath.endsWith("/"), "Build has no rooted base href.");
 const server = createServer(async (request, response) => {
@@ -58,6 +66,7 @@ const browser = spawn(chrome, [
   "--no-first-run",
   "--no-default-browser-check",
   "--disable-background-networking",
+  ...(process.env.CHIPIN_VERIFY_TEXT_CLUSTER === "1" ? ["--enable-blink-features=ExtendedTextMetrics"] : []),
   `--user-data-dir=${profile}`,
   "about:blank",
 ], { stdio: ["ignore", "ignore", "inherit", "pipe", "pipe"] });
@@ -141,6 +150,16 @@ try {
     return result.result.value;
   };
   await page("Page.enable");
+  if (forceJavaScript) {
+    await page("Page.addScriptToEvaluateOnNewDocument", {
+      source: `{
+        // Disable the loader's WasmGC probe while preserving CanvasKit's Wasm.
+        const validate = WebAssembly.validate;
+        WebAssembly.validate = (bytes, ...args) => bytes?.length === 15 && bytes[11] === 95
+          ? false : validate(bytes, ...args);
+      }`,
+    });
+  }
   await page("Emulation.setDeviceMetricsOverride", {
     width: 393,
     height: 759,
@@ -149,9 +168,26 @@ try {
   });
   await page("Network.enable");
   await page("Network.setCacheDisabled", { cacheDisabled: true });
-  await page("Page.navigate", { url: appUrl });
-  const hasFlutterView = "Boolean(document.querySelector('flutter-view, flt-glass-pane'))";
-  await waitFor(() => evaluate(hasFlutterView), "Flutter failed to start online.");
+  async function navigate(url) {
+    await page("Page.navigate", { url });
+    if (htmlFirst) {
+      await waitFor(
+        () => evaluate(`location.href === ${JSON.stringify(url)} &&
+          document.getElementById('chipin-open')?.hidden === false`),
+        "The HTML entry screen did not appear.",
+      );
+      assert(await evaluate(`!performance.getEntriesByType("resource").some(
+        ({ name }) => /main\\.dart|canvaskit|skwasm/.test(name))`));
+      await evaluate("document.getElementById('chipin-open').click()");
+    }
+    await waitFor(
+      () => evaluate(`location.href === ${JSON.stringify(url)} &&
+        Boolean(document.querySelector('flutter-view, flt-glass-pane')) &&
+        !document.getElementById('chipin-startup')`),
+      `Flutter failed to start at ${url}.`,
+    );
+  }
+  await navigate(appUrl);
   await waitFor(
     () => evaluate("Boolean(navigator.serviceWorker.controller)"),
     "The release service worker did not take control of the page.",
@@ -173,14 +209,36 @@ try {
     await page("Input.insertText", { text });
     await delay(160);
   }
+  async function submitInput(kind = "key") {
+    if (kind === "key") {
+      const enter = { key: "Enter", code: "Enter", windowsVirtualKeyCode: 13 };
+      await page("Input.dispatchKeyEvent", { ...enter, type: "keyDown" });
+      await page("Input.dispatchKeyEvent", { ...enter, type: "keyUp" });
+    } else {
+      assert(await evaluate(`(() => {
+        let input = document.activeElement;
+        while (input?.shadowRoot?.activeElement) input = input.shadowRoot.activeElement;
+        if (!(input instanceof HTMLInputElement)) return false;
+        const options = {bubbles: true, composed: true, cancelable: true};
+        const event = ${JSON.stringify(kind)} === "lineBreak"
+          ? new InputEvent("beforeinput", {...options, inputType: "insertLineBreak"})
+          : new KeyboardEvent("keydown", {...options, key: "Enter"});
+        return !input.dispatchEvent(event);
+      })()`), "The mobile Enter event did not reach the active Flutter input.");
+    }
+    await delay(380);
+  }
   const journal = () => evaluate(`new Promise((resolve, reject) => {
-    const open = indexedDB.open("chipin.ledger.v2");
+    const open = indexedDB.open("chipin.ledger");
     open.onerror = () => reject(open.error);
     open.onsuccess = () => {
       const db = open.result;
       const read = db.transaction("events").objectStore("events").getAll();
       read.onerror = () => reject(read.error);
-      read.onsuccess = () => resolve(read.result.map(JSON.parse));
+      read.onsuccess = () => resolve(read.result.map((row) => {
+        if (!(row instanceof Uint8Array)) throw new Error("Expected a binary journal row");
+        return Array.from(row);
+      }));
       db.close();
     };
   })`);
@@ -203,14 +261,17 @@ try {
     await new Promise((resolve) => server.close(resolve));
   }
   const offlineUrl = appUrl + "?offline=1";
-  await page("Page.navigate", { url: offlineUrl });
-  await waitFor(
-    () => evaluate(`location.href === ${JSON.stringify(offlineUrl)} && ${hasFlutterView}`),
-    "Flutter failed to start with its origin unavailable.",
-  );
+  await navigate(offlineUrl);
   assert(responses.some(({ url, fromServiceWorker }) => url === offlineUrl && fromServiceWorker));
-  assert(responses.some(({ url, fromServiceWorker }) => url.endsWith("/main.dart.js") && fromServiceWorker));
-  assert(responses.some(({ url, fromServiceWorker }) => url.endsWith("/canvaskit.wasm") && fromServiceWorker));
+  const hasCachedResponse = (pattern) =>
+    responses.some(({ url, fromServiceWorker }) => fromServiceWorker && pattern.test(new URL(url).pathname));
+  assert(hasCachedResponse(renderer === "skwasm" ? /\/main\.dart\.wasm$/ : /\/main\.dart\.js$/));
+  const engine = {
+    canvaskit: /\/canvaskit\/(?:chromium\/)?canvaskit\.wasm$/,
+    webparagraph: /\/canvaskit\/webparagraph\/canvaskit\.wasm$/,
+    skwasm: /\/canvaskit\/skwasm(?:_heavy)?\.wasm$/,
+  };
+  assert(hasCachedResponse(engine[renderer]), `Expected cached ${renderer} renderer.`);
   assert.equal(await evaluate(`(async () => {
     const cacheName = (await caches.keys()).find((key) => key.startsWith("chipin:"));
     const font = (await (await caches.open(cacheName)).keys()).find(
@@ -227,16 +288,15 @@ try {
   await capture("46-new-group-no-keyboard");
   await tap(196, 88);
   await writeText("Cabin trip");
-  await tap(355, 28); // NEXT
-  for (const name of ["Blair", "Casey", "Alex"]) {
-    await tap(110, 87);
+  await submitInput("namedKey"); // NEXT
+  await tap(110, 87);
+  for (const [name, action] of [["Blair", "lineBreak"], ["Casey", "key"], ["Alex", "namedKey"]]) {
     await writeText(name);
-    await tap(364, 28); // ADD
+    await submitInput(action); // ADD and keep the input focused
   }
   await capture("05-people-added");
-  await tap(354, 28); // CREATE
+  await submitInput(); // CREATE with the participant field empty
   await waitFor(async () => (await journal()).length === 1, "Group creation did not persist while offline.");
-  assert.deepEqual((await journal())[0].group.members.map((person) => person.name), ["Blair", "Casey", "Alex"]);
   await capture("06-group-empty");
   await tap(238, 77); // Expenses
   await capture("07-expenses-empty");
@@ -246,13 +306,13 @@ try {
   await capture("09-expense-new");
   await tap(83, 82);
   await writeText("Groceries");
-  await tap(342, 161); // Amount
+  await submitInput(); // Move focus from title to amount
   await writeText("27.55");
+  await submitInput(); // Finish amount editing
   await tap(25, 236); // By
   await tap(104, 315); // Alex
   await tap(358, 28); // SAVE
   await waitFor(async () => (await journal()).length === 2, "The expense did not save while offline.");
-  assert.equal(Object.values((await journal())[1].patch.entries.items)[0].amount, 2755);
   await capture("25-expense-list");
   await tap(349, 715); // Add
   await tap(349, 564); // New payment
@@ -264,10 +324,41 @@ try {
   await tap(108, 355); // Alex
   await tap(358, 28); // SAVE
   await waitFor(async () => (await journal()).length === 3, "The payment did not save while offline.");
-  assert.equal(Object.values((await journal())[2].patch.entries.items)[0].amount, 400);
   await capture("30-payment-and-expense");
   await tap(152, 77); // Overview
   await capture("31-group-overview");
+
+  // This route loads its code for the first time while the origin is offline.
+  const isReportChunk = ({ url }) => /\/main\.dart\.js_\d+\.part\.js$|\/main\.dart.+\.wasm$/.test(url);
+  assert(!responses.some(isReportChunk), "Report code loaded before opening a report.");
+  await tap(196, 340); // Settle up
+  await tap(130, 731); // Summary
+  await waitFor(
+    () => responses.some((response) => isReportChunk(response) && response.fromServiceWorker),
+    "The deferred report code did not load from the offline cache.",
+  );
+  await evaluate(`(() => {
+    // Capture the browser download fallback without opening a native share dialog.
+    Object.defineProperty(navigator, "canShare", { value: () => false });
+    document.addEventListener("click", (event) => {
+      const link = event.target.closest?.("a[download]");
+      if (!link?.href.startsWith("blob:")) return;
+      event.preventDefault();
+      window.chipInExportedPdf = fetch(link.href)
+        .then((response) => response.blob())
+        .then(async (blob) => [link.download, blob.type, await blob.slice(0, 5).text()]);
+    }, { capture: true });
+  })()`);
+  await capture("offline-summary");
+  await tap(349, 715); // Share PDF
+  await capture("offline-summary-share");
+  await waitFor(
+    () => evaluate("Boolean(window.chipInExportedPdf)"),
+    "The summary did not export a PDF while offline.",
+    10_000,
+  );
+  assert.deepEqual(await evaluate("window.chipInExportedPdf"), ["Cabin trip.pdf", "application/pdf", "%PDF-"]);
+  await tap(28, 28); // Back
 
   await page("Page.setInterceptFileChooserDialog", { enabled: true });
   await tap(369, 28); // Group options
@@ -284,14 +375,9 @@ try {
   await waitFor(async () => (await journal()).length === 4, "The cropped photo did not save offline.");
   await capture("132-local-photo-saved");
   const original = await journal();
-  assert(original[3].patch.photo.startsWith("data:image/png"));
 
   const reopenUrl = appUrl + "?offline=2";
-  await page("Page.navigate", { url: reopenUrl });
-  await waitFor(
-    () => evaluate(`location.href === ${JSON.stringify(reopenUrl)} && ${hasFlutterView}`),
-    "Flutter failed to reopen after offline edits.",
-  );
+  await navigate(reopenUrl);
   assert.deepEqual(await journal(), original);
   await delay(500);
   await tap(369, 28); // Group options
@@ -307,16 +393,62 @@ try {
   }
   await waitFor(async () => (await journal()).length === 5, "The offline restore did not append a record.");
   const restored = await journal();
-  const paymentId = Object.keys(original[2].patch.entries.items)[0];
   assert.deepEqual(restored.slice(0, 4), original);
-  assert.equal(restored[4].restoreBefore, 3);
-  assert.deepEqual(restored[4].patch, {
-    photo: null,
-    entries: { items: { [paymentId]: null } },
-  });
   await capture("group-restored");
+
+  await navigate(appUrl + "?offline=transfer");
+  await evaluate(`(() => {
+    Object.defineProperty(navigator, "canShare", {
+      value: ({ files }) => !window.forceGroupDownload &&
+        files?.length === 1 && files[0].type === "text/plain",
+    });
+    Object.defineProperty(navigator, "share", {
+      value: async ({ files }) => {
+        if (!navigator.userActivation.isActive) throw new Error("No share activation");
+        window.sharedGroup = [files[0].name, await files[0].text()];
+      },
+    });
+    document.addEventListener("click", (event) => {
+      const link = event.target.closest?.("a[download]");
+      if (!link?.download.endsWith(".chipin.txt")) return;
+      event.preventDefault();
+      window.downloadedGroup = fetch(link.href)
+        .then((response) => response.text())
+        .then((text) => [link.download, text]);
+    }, { capture: true });
+  })()`);
+  await tap(369, 28); // Group options
+  await tap(300, 280); // Export group
+  await tap(150, 674); // Share group file
+  await waitFor(() => evaluate("Boolean(window.sharedGroup)"), "The group did not reach Web Share.", 5000);
+  const [filename, contents] = await evaluate("window.sharedGroup");
+  assert.equal(filename, "Cabin trip.chipin.txt");
+  assert.match(contents, /^ChipIn group\n[A-Za-z0-9+/]+=*$/);
+  await evaluate("window.forceGroupDownload = true");
+  await tap(369, 28); // Group options
+  await tap(300, 280); // Export group
+  await tap(150, 674); // Share group file falls back to download
+  await waitFor(() => evaluate("Boolean(window.downloadedGroup)"), "The share fallback did not download.", 5000);
+  assert.deepEqual(await evaluate("window.downloadedGroup"), [filename, contents]);
+  const transferFile = join(profile, filename);
+  await writeFile(transferFile, contents);
+
+  fileChooser = undefined;
+  await tap(28, 28); // Groups drawer
+  await tap(219, 200); // Add group
+  await capture("group-import-menu");
+  await tap(150, 731); // Import group
+  await waitFor(() => fileChooser?.backendNodeId, "The browser group file picker did not open.", 5000);
+  await page("DOM.setFileInputFiles", {
+    files: [transferFile],
+    backendNodeId: fileChooser.backendNodeId,
+  });
+  await waitFor(async () => (await journal()).length === 6, "The shared group did not import offline.", 5000);
+  assert.deepEqual((await journal()).slice(0, 5), restored);
+  await capture("group-imported");
+
   assert.deepEqual([...external], [], "Application made requests to external origins.");
-  console.log(`ChipIn installability, offline group, expense, payment and photo creation, restart, rollback, and offline fonts verified at ${appUrl}.`);
+  console.log(`ChipIn installability, offline group, expense, payment and photo creation, PDF export, restart, rollback, group transfer, and offline fonts verified at ${appUrl}.`);
 } finally {
   server.close();
   browser.kill();

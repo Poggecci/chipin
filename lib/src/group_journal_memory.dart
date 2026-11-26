@@ -1,3 +1,5 @@
+import 'dart:typed_data';
+
 import 'group_journal.dart';
 
 Future<GroupJournal> openJournal() async => MemoryGroupJournal();
@@ -11,7 +13,7 @@ final class MemoryGroupJournal implements GroupJournal {
       _rows.skip(sequence).toList();
 
   @override
-  Future<int?> append(int expectedSequence, String data) async {
+  Future<int?> append(int expectedSequence, Uint8List data) async {
     if (expectedSequence != _rows.length) return null;
     _rows.add((sequence: expectedSequence + 1, data: data));
     for (final listener in _listeners.toList()) {

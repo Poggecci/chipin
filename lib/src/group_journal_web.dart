@@ -1,11 +1,12 @@
 import 'dart:async';
 import 'dart:js_interop';
+import 'dart:typed_data';
 
 import 'package:web/web.dart' as web;
 
 import 'group_journal.dart';
 
-const _databaseName = 'chipin.ledger.v2';
+const _databaseName = 'chipin.ledger';
 const _events = 'events';
 
 Future<GroupJournal> openJournal() async {
@@ -39,7 +40,7 @@ final class _BrowserJournal implements GroupJournal {
     final request = events.getAll(
       web.IDBKeyRange.lowerBound(sequence.toJS, true),
     );
-    final values = (await _result(request) as JSArray<JSString>).toDart;
+    final values = (await _result(request) as JSArray<JSUint8Array>).toDart;
     return [
       for (final (index, value) in values.indexed)
         (sequence: sequence + index + 1, data: value.toDart),
@@ -47,7 +48,7 @@ final class _BrowserJournal implements GroupJournal {
   }
 
   @override
-  Future<int?> append(int expectedSequence, String data) async {
+  Future<int?> append(int expectedSequence, Uint8List data) async {
     final transaction = _database.transaction(_events.toJS, 'readwrite');
     final events = transaction.objectStore(_events);
     final latest = events.openKeyCursor(null, 'prev');

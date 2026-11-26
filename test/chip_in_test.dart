@@ -2,7 +2,7 @@ import 'package:chip_in/src/chip_in.dart';
 import 'package:chip_in/src/group_journal_memory.dart';
 import 'package:chip_in/src/group_store.dart';
 import 'package:chip_in/src/ledger.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 Future<void> tapText(WidgetTester tester, String text) async {
@@ -24,6 +24,47 @@ Future<void> enterAmount(WidgetTester tester, String amount) async {
 }
 
 void main() {
+  testWidgets('outward swipes open the drawers from the bottom half', (
+    tester,
+  ) async {
+    await tester.binding.setSurfaceSize(const Size(393, 759));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    final store = GroupStore(journal: MemoryGroupJournal(), watch: false);
+    await store.ready;
+    await store.put(
+      ExpenseGroup(id: 'trip', name: 'Cabin trip', currency: 'USD'),
+    );
+    await tester.pumpWidget(ChipIn(store: store));
+    await tester.pumpAndSettle();
+
+    Future<void> swipe(double distance) async {
+      await tester.dragFrom(const Offset(190, 580), Offset(distance, 0));
+      await tester.pumpAndSettle();
+    }
+
+    await swipe(130);
+    expect(find.text('Groups'), findsOneWidget);
+    await tester.tapAt(const Offset(365, 580));
+    await tester.pumpAndSettle();
+    expect(find.text('Groups'), findsNothing);
+
+    await swipe(-130);
+    expect(find.text('No expenses'), findsOneWidget);
+    expect(find.text('Group settings'), findsNothing);
+    await swipe(-130);
+    expect(find.text('Group settings'), findsOneWidget);
+    await tapText(tester, 'Group history');
+    expect(find.text('Group created'), findsOneWidget);
+    await tapTooltip(tester, 'Back');
+    expect(find.text('No expenses'), findsOneWidget);
+    await swipe(130);
+    expect(find.text('No expenses'), findsNothing);
+    expect(find.text('Groups'), findsNothing);
+
+    await tester.pumpWidget(const SizedBox.shrink());
+    store.dispose();
+  });
+
   testWidgets('Cabin trip settles, rolls back and restores from history', (
     tester,
   ) async {
@@ -37,13 +78,20 @@ void main() {
     await tester.pumpWidget(ChipIn(store: store));
     await tapText(tester, 'New group');
     await tester.enterText(find.byType(TextField), 'Cabin trip');
-    await tapText(tester, 'NEXT');
+    await tester.testTextInput.receiveAction(TextInputAction.next);
+    await tester.pumpAndSettle();
+    final peopleInput = find.byType(TextField);
+    final peopleFocus = tester.widget<TextField>(peopleInput).focusNode!;
+    expect(peopleFocus.hasFocus, isTrue);
     for (final name in ['Blair', 'Casey', 'Alex']) {
-      await tester.enterText(find.byType(TextField), name);
+      await tester.enterText(peopleInput, name);
+      await tester.testTextInput.receiveAction(TextInputAction.next);
       await tester.pumpAndSettle();
-      await tapText(tester, 'ADD');
+      expect(peopleFocus.hasFocus, isTrue);
+      expect(find.text(name), findsOneWidget);
     }
-    await tapText(tester, 'CREATE');
+    await tester.testTextInput.receiveAction(TextInputAction.next);
+    await tester.pumpAndSettle();
     expect(find.text('Cabin trip'), findsOneWidget);
     expect(find.text(r'$0.00'), findsNWidgets(3));
     await tapText(tester, 'Expenses');
@@ -52,6 +100,15 @@ void main() {
     await tapTooltip(tester, 'Add');
     await tapText(tester, 'New expense');
     await tester.enterText(find.byKey(const Key('entry-title')), 'Groceries');
+    await tester.testTextInput.receiveAction(TextInputAction.next);
+    await tester.pumpAndSettle();
+    expect(
+      tester
+          .widget<TextField>(find.byKey(const Key('entry-amount')))
+          .focusNode!
+          .hasFocus,
+      isTrue,
+    );
     await enterAmount(tester, '27.55');
     await tapText(tester, 'By');
     await tapText(tester, 'Alex');

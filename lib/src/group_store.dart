@@ -1,20 +1,18 @@
 import 'dart:async';
-import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
+import 'package:protobuf/protobuf.dart';
 
 import 'group_journal.dart';
 import 'group_revision.dart';
+import 'group_transfer.dart';
 import 'ledger.dart';
-import 'local_storage.dart';
+import 'ledger_codec.dart';
+import 'proto/ledger.pb.dart' as pb;
 
 final class GroupStore extends ChangeNotifier {
-  GroupStore({
-    GroupJournal? journal,
-    String? Function(String) readLegacy = readLocal,
-    bool watch = true,
-  }) {
-    ready = _open(journal, readLegacy, watch);
+  GroupStore({GroupJournal? journal, bool watch = true}) {
+    ready = _open(journal, watch);
   }
 
   late final Future<void> ready;
@@ -26,6 +24,7 @@ final class GroupStore extends ChangeNotifier {
   int _sequence = 0;
   final _states = <String, GroupProjection>{};
   final _revisions = <String, List<GroupRevision>>{};
+  final _groupFields = <String, UnknownFieldSet>{};
   List<String> _order = [];
   String? _activeId;
   bool _hasStarted = false;
@@ -48,11 +47,7 @@ final class GroupStore extends ChangeNotifier {
   List<GroupRevision> history(String id) =>
       List.unmodifiable(_revisions[id]?.reversed ?? const <GroupRevision>[]);
 
-  Future<void> _open(
-    GroupJournal? provided,
-    String? Function(String) readLegacy,
-    bool watch,
-  ) async {
+  Future<void> _open(GroupJournal? provided, bool watch) async {
     try {
       final journal = provided ?? await GroupJournal.open();
       if (_disposed) {
@@ -62,13 +57,6 @@ final class GroupStore extends ChangeNotifier {
       _journal = journal;
       if (watch) _stopWatching = journal.watch(_scheduleRefresh);
       await _readNewEvents();
-      if (_sequence == 0 && !_disposed) {
-        final legacy = readLegacyGroups(readLegacy);
-        if (legacy != null) {
-          await journal.append(0, jsonEncode({'type': 'import', ...legacy}));
-          await _readNewEvents();
-        }
-      }
     } catch (_) {
       loadError = 'ChipIn could not open your saved groups.';
     } finally {
@@ -81,7 +69,7 @@ final class GroupStore extends ChangeNotifier {
     final updates = await _journal!.readAfter(_sequence);
     if (_disposed) return;
     for (final row in updates) {
-      _apply(row.sequence, jsonDecode(row.data) as RecordData);
+      _apply(row.sequence, pb.JournalEvent.fromBuffer(row.data));
     }
   }
 
@@ -115,48 +103,62 @@ final class GroupStore extends ChangeNotifier {
     }
   }
 
-  void _apply(int sequence, RecordData data) {
-    switch (data['type']) {
-      case 'import':
-        for (final group
-            in (data['groups'] as List? ?? []).cast<RecordData>()) {
-          _addGroup(sequence, group['id'] as String, {
-            'group': group,
-            'title': 'Imported group',
-            'imported': true,
-          });
-        }
-        _hasStarted = data['hasStarted'] as bool? ?? _states.isNotEmpty;
-        _activeId = data['activeId'] as String?;
-      case 'group':
-        final id = data['id'] as String;
-        final state = _states[id];
-        if (state == null) {
-          _addGroup(sequence, id, data);
-          _order.insert(0, _order.removeLast());
+  void _apply(int sequence, pb.JournalEvent event) {
+    if (event.hasGroup()) {
+      final history = event.group;
+      final id = history.id;
+      final previousActive = _activeId;
+      final isNewGroup = !_states.containsKey(id);
+      if (history.unknownFields.isNotEmpty) {
+        _groupFields
+            .putIfAbsent(id, UnknownFieldSet.new)
+            .mergeFromUnknownFieldSet(history.unknownFields);
+      }
+      for (final data in history.revisions) {
+        final revisions = _revisions.putIfAbsent(id, () => []);
+        final revision = GroupRevision(revisions.length + 1, data);
+        if (revisions.isEmpty) {
+          _states[id] = revision.startGroup(id);
+          _order.insert(0, id);
           _activeId = id;
           _hasStarted = true;
         } else {
-          final revision = GroupRevision(sequence, data);
-          revision.applyTo(state);
-          _revisions[id]!.add(revision);
-          if (state.archived && id == _activeId) _activeId = null;
-          if (data['archived'] == false) _activeId = id;
+          revision.applyTo(_states[id]!);
+          if (data.hasArchived() && !data.archived) _activeId = id;
         }
-      case 'navigation':
-        _activeId = data['activeId'] as String?;
-        if (data['order'] case final List order) _order = order.cast<String>();
-      default:
-        throw const FormatException('Unknown group journal record');
+        revisions.add(revision);
+      }
+      if (_states[id]?.archived == true && id == _activeId) {
+        _activeId = isNewGroup ? previousActive : null;
+      }
+    }
+    if (event.hasNavigation()) {
+      final navigation = event.navigation;
+      if (navigation.hasActiveId()) _activeId = navigation.activeId;
+      if (navigation.hasOrder()) _order = navigation.order.values.toList();
     }
     _sequence = sequence;
   }
 
-  void _addGroup(int sequence, String id, RecordData data) {
-    final revision = GroupRevision(sequence, data);
-    _states[id] = revision.startGroup();
-    _revisions[id] = [revision];
-    _order.add(id);
+  pb.GroupHistory exportGroup(String id) {
+    final history = pb.GroupHistory(
+      id: id,
+      revisions: _revisions[id]!.map((revision) => revision.data),
+    );
+    if (_groupFields[id] case final fields?) {
+      history.unknownFields.mergeFromUnknownFieldSet(fields);
+    }
+    return history;
+  }
+
+  Future<void> importGroup(pb.GroupHistory history) async {
+    validateGroupHistory(history);
+    var id = history.id;
+    while (_states.containsKey(id)) {
+      id = newId();
+    }
+    final copy = history.deepCopy()..id = id;
+    await _append(pb.JournalEvent(group: copy));
   }
 
   Future<void> put(ExpenseGroup group, {ExpenseGroup? expected}) async {
@@ -168,22 +170,29 @@ final class GroupStore extends ChangeNotifier {
       if (_states.containsKey(group.id)) {
         throw StateError('This group is archived.');
       }
-      await _record(group.id, 'Group created', {'group': group.toJson()});
+      await _record(
+        group.id,
+        pb.Revision(title: 'Group created', start: encodeGroup(group)),
+      );
       return;
     }
     final patch = groupPatch(current, group);
-    if (patch.isEmpty) return;
+    if (patch == pb.GroupPatch()) return;
     final description = describeGroupPatch(current, group, patch);
-    await _record(group.id, description.title, {
-      'patch': patch,
-      'details': description.details,
-      if (description.payments) 'payments': true,
-    });
+    await _record(
+      group.id,
+      pb.Revision(
+        title: description.title,
+        patch: patch,
+        details: description.details,
+        payments: description.payments,
+      ),
+    );
   }
 
   Future<void> archive(String id) async {
     if (byId(id) != null) {
-      await _record(id, 'Group archived', {'archived': true});
+      await _record(id, pb.Revision(title: 'Group archived', archived: true));
     }
   }
 
@@ -199,11 +208,11 @@ final class GroupStore extends ChangeNotifier {
       );
     }
     final index = revisions.indexOf(target);
-    if (index < 0 || target.isImport) {
+    if (index < 0) {
       throw StateError('That version is unavailable.');
     }
     final state = _states[id]!;
-    final restored = revisions.first.startGroup();
+    final restored = revisions.first.startGroup(id);
     if (index == 0) {
       restored.archived = true;
     } else {
@@ -212,24 +221,29 @@ final class GroupStore extends ChangeNotifier {
       }
     }
     final patch = index == 0
-        ? <String, dynamic>{}
+        ? pb.GroupPatch()
         : groupPatch(state.group, restored.group);
+    final hasPatch = patch != pb.GroupPatch();
     final archived = restored.archived;
-    if (patch.isEmpty && state.archived == archived) return;
-    await _record(id, 'Group restored', {
-      'restoreBefore': target.sequence,
-      'details': ['Before ${target.title.toLowerCase()}'],
-      if (patch.isNotEmpty) 'patch': patch,
-      if (state.archived != archived) 'archived': archived,
-      if (describeGroupPatch(state.group, restored.group, patch).payments &&
-          patch.isNotEmpty)
-        'payments': true,
-    });
+    if (!hasPatch && state.archived == archived) return;
+    await _record(
+      id,
+      pb.Revision(
+        title: 'Group restored',
+        restoreBefore: target.sequence,
+        details: ['Before ${target.title.toLowerCase()}'],
+        patch: hasPatch ? patch : null,
+        archived: state.archived != archived ? archived : null,
+        payments:
+            hasPatch &&
+            describeGroupPatch(state.group, restored.group, patch).payments,
+      ),
+    );
   }
 
   Future<void> select(String id) async {
     if (byId(id) != null && _activeId != id) {
-      await _append({'type': 'navigation', 'activeId': id});
+      await _append(pb.JournalEvent(navigation: pb.Navigation(activeId: id)));
     }
   }
 
@@ -238,31 +252,38 @@ final class GroupStore extends ChangeNotifier {
     final visible = groups.map((group) => group.id).toList();
     visible.insert(newIndex, visible.removeAt(oldIndex));
     var index = 0;
-    await _append({
-      'type': 'navigation',
-      'activeId': active?.id,
-      'order': [
-        for (final id in _order) _states[id]!.archived ? id : visible[index++],
-      ],
-    });
+    await _append(
+      pb.JournalEvent(
+        navigation: pb.Navigation(
+          activeId: active?.id,
+          order: pb.StringList(
+            values: [
+              for (final id in _order)
+                _states[id]!.archived ? id : visible[index++],
+            ],
+          ),
+        ),
+      ),
+    );
   }
 
-  Future<void> _record(String id, String title, RecordData fields) => _append({
-    'type': 'group',
-    'id': id,
-    'title': title,
-    'recordedAt': DateTime.now().toUtc().toIso8601String(),
-    ...fields,
-  });
+  Future<void> _record(String id, pb.Revision revision) {
+    revision.recordedAt = DateTime.now().toUtc().toIso8601String();
+    return _append(
+      pb.JournalEvent(
+        group: pb.GroupHistory(id: id, revisions: [revision]),
+      ),
+    );
+  }
 
-  Future<void> _append(RecordData event) async {
+  Future<void> _append(pb.JournalEvent event) async {
     if (loadError != null) throw StateError(loadError!);
     if (_busy || _disposed) {
       throw StateError('ChipIn is updating your groups. Please try again.');
     }
     _busy = true;
     try {
-      final data = jsonEncode(event);
+      final data = event.writeToBuffer();
       final sequence = await _journal!.append(_sequence, data);
       if (sequence == null) {
         await _readNewEvents();
@@ -270,7 +291,7 @@ final class GroupStore extends ChangeNotifier {
           'Your groups changed in another tab. Please try again.',
         );
       }
-      if (!_disposed) _apply(sequence, jsonDecode(data) as RecordData);
+      if (!_disposed) _apply(sequence, event);
     } finally {
       _finish();
     }

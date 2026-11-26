@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:intl/intl.dart';
 
 import 'app_ui.dart';
@@ -7,9 +7,10 @@ import 'entry_editor.dart';
 import 'group_navigation.dart';
 import 'group_history.dart';
 import 'group_photo.dart';
-import 'group_reports.dart';
+import 'group_reports.dart' deferred as reports;
 import 'group_setup.dart';
 import 'group_store.dart';
+import 'group_transfer_ui.dart';
 import 'group_workspace.dart';
 import 'ledger.dart';
 
@@ -36,7 +37,7 @@ class ChipIn extends StatelessWidget {
   );
 }
 
-enum _GroupChoice { create, join }
+enum _GroupChoice { create, importFile }
 
 enum _SettleChoice { suggested, summary }
 
@@ -90,8 +91,8 @@ class _HomeState extends State<_Home> {
     if (group != null && mounted) await _save(group);
   }
 
-  Future<void> _joinGroup() async {
-    await chipPush<void>(context, const JoinPage());
+  Future<void> _importGroup() async {
+    await importGroupFile(context, _store);
   }
 
   Future<void> _chooseGroupAction() async {
@@ -101,11 +102,15 @@ class _HomeState extends State<_Home> {
         icon: Icons.add_circle_outline,
         label: 'New group',
       ),
-      (value: _GroupChoice.join, icon: Icons.login, label: 'Join group'),
+      (
+        value: _GroupChoice.importFile,
+        icon: Icons.file_upload_outlined,
+        label: 'Import group',
+      ),
     ]);
     if (!mounted) return;
     if (choice == _GroupChoice.create) await _newGroup();
-    if (choice == _GroupChoice.join) await _joinGroup();
+    if (choice == _GroupChoice.importFile) await _importGroup();
   }
 
   Future<void> _archiveGroup(ExpenseGroup group) async {
@@ -116,6 +121,20 @@ class _HomeState extends State<_Home> {
       action: 'ARCHIVE',
     );
     if (accepted && mounted) await _change(() => _store.archive(group.id));
+  }
+
+  Future<void> _openReport(
+    String groupId,
+    Future<void> Function(BuildContext, ExpenseGroup) open,
+  ) async {
+    try {
+      await reports.loadLibrary();
+    } catch (_) {
+      if (mounted) chipNotice(context, 'ChipIn could not load this report.');
+      return;
+    }
+    if (!mounted) return;
+    if (_store.byId(groupId) case final group?) await open(context, group);
   }
 
   Future<void> _dispatch(ExpenseGroup group, GroupAction action) async {
@@ -139,9 +158,12 @@ class _HomeState extends State<_Home> {
       case GroupAction.settle:
         await _settle(group);
       case GroupAction.share:
-        await chipNotice(context, '', title: 'No network connection');
+        await exportGroupFile(context, _store, group.id);
       case GroupAction.expenditure:
-        await openExpenditure(context, group);
+        await _openReport(
+          group.id,
+          (context, current) => reports.openExpenditure(context, current),
+        );
       case GroupAction.history:
         await openGroupHistory(context, _store, group.id, _change);
       case GroupAction.photo:
@@ -303,9 +325,10 @@ class _HomeState extends State<_Home> {
           save: _save,
         );
       case _SettleChoice.summary:
-        if (_store.byId(group.id) case final current?) {
-          await openGroupSummary(context, current);
-        }
+        await _openReport(
+          group.id,
+          (context, current) => reports.openGroupSummary(context, current),
+        );
       case null:
         break;
     }
@@ -332,7 +355,7 @@ class _HomeState extends State<_Home> {
       if (group == null) {
         return WelcomePage(
           onCreate: _newGroup,
-          onJoin: _joinGroup,
+          onImport: _importGroup,
           onArchived: _store.archivedGroups.isEmpty
               ? null
               : () => openArchivedGroups(context, _store, _change),

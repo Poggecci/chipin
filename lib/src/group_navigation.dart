@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 import 'app_ui.dart';
 import 'group_store.dart';
@@ -185,7 +185,7 @@ class _GroupsDrawerState extends State<GroupsDrawer> {
                           padding: const EdgeInsets.only(right: 16),
                           child: FloatingActionButton(
                             heroTag: null,
-                            tooltip: 'New or join group',
+                            tooltip: 'New or import group',
                             onPressed: widget.onNew,
                             elevation: 3,
                             backgroundColor: chipPaper,

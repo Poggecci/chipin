@@ -9,13 +9,8 @@ enum SplitMode { shares, amounts }
 final class Member {
   const Member(this.id, this.name);
 
-  factory Member.fromJson(Map<String, dynamic> json) =>
-      Member(json['id'] as String, json['name'] as String);
-
   final String id;
   final String name;
-
-  Map<String, String> toJson() => {'id': id, 'name': name};
 }
 
 final class LedgerEntry {
@@ -37,25 +32,6 @@ final class LedgerEntry {
   }) : paidBy = Map.unmodifiable(paidBy),
        beneficiaries = Map.unmodifiable(beneficiaries);
 
-  factory LedgerEntry.fromJson(Map<String, dynamic> json) => LedgerEntry(
-    id: json['id'] as String,
-    kind: EntryKind.values.byName(json['kind'] as String),
-    title: json['title'] as String,
-    date: DateTime.parse(json['date'] as String),
-    currency: json['currency'] as String,
-    amount: json['amount'] as int,
-    baseAmount: json['baseAmount'] as int,
-    paidBy: Map<String, int>.from(json['paidBy'] as Map),
-    beneficiaries: Map<String, int>.from(json['beneficiaries'] as Map),
-    splitMode: SplitMode.values.byName(json['splitMode'] as String),
-    exchangeRate: json['exchangeRate'] as String? ?? '1',
-    category: json['category'] as String? ?? '',
-    note: json['note'] as String? ?? '',
-    createdAt: json['createdAt'] == null
-        ? null
-        : DateTime.parse(json['createdAt'] as String),
-  );
-
   final String id;
   final EntryKind kind;
   final String title;
@@ -74,23 +50,6 @@ final class LedgerEntry {
   /// Shares, or exact minor units if [splitMode] is [SplitMode.amounts].
   final Map<String, int> beneficiaries;
   final SplitMode splitMode;
-
-  Map<String, Object?> toJson() => {
-    'id': id,
-    'kind': kind.name,
-    'title': title,
-    'date': date.toIso8601String(),
-    'currency': currency,
-    'amount': amount,
-    'baseAmount': baseAmount,
-    'exchangeRate': exchangeRate,
-    'category': category,
-    'note': note,
-    'createdAt': createdAt?.toIso8601String(),
-    'paidBy': paidBy,
-    'beneficiaries': beneficiaries,
-    'splitMode': splitMode.name,
-  };
 
   Map<String, int> get paidInGroupCurrency => allocate(baseAmount, paidBy);
   Map<String, int> get owedInGroupCurrency =>
@@ -111,21 +70,6 @@ final class ExpenseGroup {
        entries = List.unmodifiable(entries),
        categories = List.unmodifiable(categories);
 
-  factory ExpenseGroup.fromJson(Map<String, dynamic> json) => ExpenseGroup(
-    id: json['id'] as String,
-    name: json['name'] as String,
-    currency: json['currency'] as String,
-    members: (json['members'] as List).cast<Map<String, dynamic>>().map(
-      Member.fromJson,
-    ),
-    entries: (json['entries'] as List).cast<Map<String, dynamic>>().map(
-      LedgerEntry.fromJson,
-    ),
-    categories: (json['categories'] as List? ?? []).cast<String>(),
-    isExample: json['isExample'] as bool? ?? false,
-    photo: json['photo'] as String?,
-  );
-
   final String id;
   final String name;
   final String currency;
@@ -134,17 +78,6 @@ final class ExpenseGroup {
   final List<String> categories;
   final bool isExample;
   final String? photo;
-
-  Map<String, Object?> toJson() => {
-    'id': id,
-    'name': name,
-    'currency': currency,
-    'members': members.map((person) => person.toJson()).toList(),
-    'entries': entries.map((entry) => entry.toJson()).toList(),
-    'categories': categories,
-    'isExample': isExample,
-    'photo': photo,
-  };
 
   ExpenseGroup copyWith({
     String? name,
@@ -227,9 +160,9 @@ int currencyDecimals(String currency) =>
 String currencySymbol(String currency) =>
     currencyFormat(currency).currencySymbol;
 
-String formatMoney(int amount, String currency) => currencyFormat(
-  currency,
-).format(amount / pow(10, currencyDecimals(currency)));
+String formatMoney(int amount, String currency) =>
+    currencyFormat(currency)
+        .format(amount / pow(10, currencyDecimals(currency)));
 
 String amountInput(int amount, String currency) {
   final digits = currencyDecimals(currency);
@@ -250,16 +183,14 @@ int? parseAmount(String input, String currency) {
 
 /// Multiply a source amount by a decimal exchange rate and round once.
 int? convertAmount(int amount, String source, String target, String rate) {
-  final match = RegExp(
-    r'^(\d*)(?:\.(\d{1,12}))?$',
-  ).firstMatch(rate.trim().replaceAll(',', '.'));
+  final match = RegExp(r'^(\d*)(?:\.(\d{1,12}))?$')
+      .firstMatch(rate.trim().replaceAll(',', '.'));
   if (match == null) return null;
   final fractional = match[2] ?? '';
   final multiplier = BigInt.tryParse('${match[1]}$fractional');
   if (multiplier == null || multiplier <= BigInt.zero) return null;
-  final denominator = BigInt.from(
-    10,
-  ).pow(fractional.length + currencyDecimals(source));
+  final denominator = BigInt.from(10)
+      .pow(fractional.length + currencyDecimals(source));
   final numerator =
       BigInt.from(amount) *
       multiplier *

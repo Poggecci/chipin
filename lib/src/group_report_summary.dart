@@ -99,7 +99,12 @@ class _SummaryPageState extends State<_SummaryPage> {
         RegExp(r'[<>:"/\\|?*\x00-\x1f]'),
         '_',
       );
-      await saveReportPdf(bytes, '$filename.pdf');
+      await saveFile(
+        bytes,
+        '$filename.pdf',
+        mimeType: 'application/pdf',
+        share: true,
+      );
     } catch (_) {
       if (mounted) {
         await chipNotice(context, 'ChipIn could not export the PDF.');

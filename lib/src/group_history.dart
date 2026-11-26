@@ -1,9 +1,10 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:intl/intl.dart';
 
 import 'app_ui.dart';
 import 'group_revision.dart';
 import 'group_store.dart';
+import 'group_transfer_ui.dart';
 
 typedef SaveHistoryChange = Future<bool> Function(Future<void> Function());
 
@@ -120,7 +121,17 @@ class _GroupHistoryState extends State<_GroupHistory> {
                     group?.name ?? '',
                     style: Theme.of(context).textTheme.titleLarge,
                   ),
-                  if (archived) const Text('Archived'),
+                  if (archived) ...[
+                    const Text('Archived'),
+                    TextButton(
+                      onPressed: () => exportGroupFile(
+                        context,
+                        widget.store,
+                        widget.groupId,
+                      ),
+                      child: const Text('Export group'),
+                    ),
+                  ],
                   const SizedBox(height: 8),
                   Wrap(
                     spacing: 8,
@@ -156,7 +167,7 @@ class _GroupHistoryState extends State<_GroupHistory> {
                     final revision = revisions[index];
                     return _HistoryRow(
                       revision: revision,
-                      onRestore: _restoring || revision.isImport
+                      onRestore: _restoring
                           ? null
                           : () => _restore(revision, history.first),
                     );
@@ -213,19 +224,10 @@ class _HistoryRow extends StatelessWidget {
                       style: const TextStyle(color: chipMuted, fontSize: 12),
                     ),
                   ),
-                if (revision.isImport)
-                  const Padding(
-                    padding: EdgeInsets.only(top: 4),
-                    child: Text('History starts with the saved group.'),
-                  ),
               ],
             ),
           ),
-          if (!revision.isImport)
-            TextButton(
-              onPressed: onRestore,
-              child: const Text('Restore before'),
-            ),
+          TextButton(onPressed: onRestore, child: const Text('Restore before')),
         ],
       ),
     ),

@@ -1,0 +1,109 @@
+edition = "2024";
+
+package chipin;
+
+// Keep field numbers stable. Add fields with new numbers and reserve removals.
+message Person {
+  string id = 1;
+  string name = 2;
+}
+
+message Allocation {
+  string person_id = 1;
+  sint64 value = 2;
+}
+
+message Entry {
+  enum Kind {
+    EXPENSE = 0;
+    PAYMENT = 1;
+  }
+  enum Split {
+    SHARES = 0;
+    AMOUNTS = 1;
+  }
+  string id = 1;
+  Kind kind = 2;
+  string title = 3;
+  string date = 4;
+  string currency = 5;
+  sint64 amount = 6;
+  sint64 base_amount = 7;
+  // Order affects how rounding remainders are assigned.
+  repeated Allocation paid_by = 8;
+  repeated Allocation beneficiaries = 9;
+  Split split = 10;
+  string exchange_rate = 11 [default = "1"];
+  string category = 12;
+  string note = 13;
+  string created_at = 14;
+}
+
+message Group {
+  string name = 1;
+  string currency = 2;
+  repeated Person members = 3;
+  repeated Entry entries = 4;
+  repeated string categories = 5;
+  bool is_example = 6;
+  bytes photo_png = 7;
+}
+
+message StringList {
+  repeated string values = 1;
+}
+
+message MemberChanges {
+  repeated Person upsert = 1;
+  repeated string remove = 2;
+  StringList order = 3;
+}
+
+message EntryChanges {
+  repeated Entry upsert = 1;
+  repeated string remove = 2;
+  StringList order = 3;
+}
+
+message GroupPatch {
+  string name = 1;
+  string currency = 2;
+  oneof photo_change {
+    bytes photo_png = 3;
+    bool remove_photo = 7;
+  }
+  StringList categories = 4;
+  MemberChanges members = 5;
+  EntryChanges entries = 6;
+}
+
+message Revision {
+  string title = 1;
+  string recorded_at = 2;
+  repeated string details = 3;
+  bool payments = 4;
+  bool archived = 5;
+  // One-based index in this group's history, independent of the journal.
+  uint32 restore_before = 6;
+  oneof change {
+    Group start = 7;
+    GroupPatch patch = 8;
+  }
+}
+
+message GroupHistory {
+  string id = 1;
+  repeated Revision revisions = 2;
+}
+
+message Navigation {
+  string active_id = 1;
+  StringList order = 2;
+}
+
+message JournalEvent {
+  oneof event {
+    GroupHistory group = 1;
+    Navigation navigation = 2;
+  }
+}

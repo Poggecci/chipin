@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 import 'app_ui.dart';
 import 'ledger.dart';
@@ -52,12 +52,72 @@ class _GroupWorkspaceState extends State<GroupWorkspace> {
     widget.onAction(action);
   }
 
+  void _finishSwipe() {
+    if (_drag.abs() <= 48) return;
+    switch ((_tab, _drag > 0)) {
+      case (GroupTab.overview, true):
+        _scaffold.currentState?.openDrawer();
+      case (GroupTab.expenses, false):
+        _scaffold.currentState?.openEndDrawer();
+      case (GroupTab.overview, false):
+        _select(GroupTab.expenses);
+      case (GroupTab.expenses, true):
+        _select(GroupTab.overview);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final group = widget.group;
+    final settings = [
+      (GroupAction.expenditure, Icons.bar_chart, 'Total expenditure'),
+      (
+        GroupAction.photo,
+        Icons.photo_outlined,
+        group.photo == null ? 'Add group photo' : 'Change photo',
+      ),
+      (GroupAction.history, Icons.history, 'Group history'),
+      (GroupAction.rename, Icons.edit_outlined, 'Change name'),
+      (GroupAction.currency, Icons.currency_exchange, 'Change currency'),
+      (GroupAction.share, Icons.ios_share, 'Export group'),
+      (GroupAction.archive, Icons.archive_outlined, 'Archive group'),
+    ];
     return Scaffold(
       key: _scaffold,
       drawer: widget.drawer,
+      drawerEnableOpenDragGesture: false,
+      endDrawerEnableOpenDragGesture: false,
+      endDrawer: Drawer(
+        backgroundColor: chipPaper,
+        child: SafeArea(
+          child: ListView(
+            padding: const EdgeInsets.symmetric(vertical: 8),
+            children: [
+              ListTile(
+                title: Text(
+                  'Group settings',
+                  style: Theme.of(context).textTheme.titleLarge,
+                ),
+                trailing: IconButton(
+                  tooltip: 'Close group settings',
+                  onPressed: () => _scaffold.currentState?.closeEndDrawer(),
+                  icon: const Icon(Icons.close),
+                ),
+              ),
+              const Divider(),
+              for (final (action, icon, label) in settings)
+                ListTile(
+                  leading: Icon(icon, color: chipAccent),
+                  title: Text(label),
+                  onTap: () {
+                    _scaffold.currentState?.closeEndDrawer();
+                    _start(action);
+                  },
+                ),
+            ],
+          ),
+        ),
+      ),
       body: Stack(
         children: [
           Column(
@@ -77,34 +137,8 @@ class _GroupWorkspaceState extends State<GroupWorkspace> {
                   offset: const Offset(-4, -52),
                   onSelected: _start,
                   itemBuilder: (_) => [
-                    const PopupMenuItem(
-                      value: GroupAction.expenditure,
-                      child: Text('Total expenditure'),
-                    ),
-                    PopupMenuItem(
-                      value: GroupAction.photo,
-                      child: Text(
-                        group.photo == null
-                            ? 'Add group photo'
-                            : 'Change photo',
-                      ),
-                    ),
-                    const PopupMenuItem(
-                      value: GroupAction.history,
-                      child: Text('Group history'),
-                    ),
-                    const PopupMenuItem(
-                      value: GroupAction.rename,
-                      child: Text('Change name'),
-                    ),
-                    const PopupMenuItem(
-                      value: GroupAction.currency,
-                      child: Text('Change currency'),
-                    ),
-                    const PopupMenuItem(
-                      value: GroupAction.archive,
-                      child: Text('Archive group'),
-                    ),
+                    for (final (action, _, label) in settings)
+                      PopupMenuItem(value: action, child: Text(label)),
                   ],
                 ),
               ),
@@ -135,13 +169,7 @@ class _GroupWorkspaceState extends State<GroupWorkspace> {
                   onHorizontalDragStart: (_) => _drag = 0,
                   onHorizontalDragUpdate: (details) =>
                       _drag += details.delta.dx,
-                  onHorizontalDragEnd: (_) {
-                    if (_drag.abs() > 48) {
-                      _select(
-                        _drag < 0 ? GroupTab.expenses : GroupTab.overview,
-                      );
-                    }
-                  },
+                  onHorizontalDragEnd: (_) => _finishSwipe(),
                   child: _tab == GroupTab.overview
                       ? _Overview(
                           group: group,
@@ -335,9 +363,8 @@ class EntryList extends StatelessWidget {
     }
     final entries = source.indexed.toList()
       ..sort((a, b) {
-        final date = DateUtils.dateOnly(
-          b.$2.date,
-        ).compareTo(DateUtils.dateOnly(a.$2.date));
+        final date = DateUtils.dateOnly(b.$2.date)
+            .compareTo(DateUtils.dateOnly(a.$2.date));
         return date == 0 ? b.$1.compareTo(a.$1) : date;
       });
     return Material(

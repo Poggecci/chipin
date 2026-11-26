@@ -52,11 +52,6 @@ The Chromium check takes the app offline, creates a group, adds an expense, reco
 
 The offline currency catalog uses the displayed exchange rates captured from Android. Rates with limited displayed precision can yield different conversions. Live group sync, rate refreshes, and purchases are deferred. The browser handles photo and contact picking, file downloads, and installation.
 
-## Deploy to Netlify
+## Deploy to GitHub Pages
 
-Build and verify the release before uploading it. This repository uses a manual deploy of `build/web`. Run the deploy command from a directory linked to the ChipIn project. [Netlify CLI manual deploys](https://docs.netlify.com/deploy/create-deploys/)
-
-```sh
-node tool/build_pwa.mjs
-netlify deploy --prod --no-build
-```
+Set **Settings → Pages → Source** to **GitHub Actions**. The [Pages workflow](.github/workflows/pages.yml) builds and deploys the PWA on every push to `main`. It uses the Pages base path so the app and its offline cache work when hosted in a subdirectory.

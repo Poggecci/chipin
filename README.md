@@ -55,3 +55,7 @@ The offline currency catalog uses the displayed exchange rates captured from And
 ## Deploy to GitHub Pages
 
 Set **Settings → Pages → Source** to **GitHub Actions**. The [Pages workflow](.github/workflows/pages.yml) builds and deploys the PWA on every push to `main`. It uses the Pages base path so the app and its offline cache work when hosted in a subdirectory.
+
+## License
+
+ChipIn is available under the [MIT License](LICENSE.md). Third-party assets retain their own licenses.

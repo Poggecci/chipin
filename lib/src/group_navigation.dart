@@ -14,6 +14,7 @@ class GroupsDrawer extends StatefulWidget {
     required this.onArchive,
     required this.onArchived,
     required this.onNew,
+    required this.onFeedback,
   });
 
   final GroupStore store;
@@ -22,6 +23,7 @@ class GroupsDrawer extends StatefulWidget {
   final ValueChanged<ExpenseGroup> onArchive;
   final VoidCallback onArchived;
   final VoidCallback onNew;
+  final VoidCallback onFeedback;
 
   @override
   State<GroupsDrawer> createState() => _GroupsDrawerState();
@@ -115,9 +117,8 @@ class _GroupsDrawerState extends State<GroupsDrawer> {
                                           if (group.photo != null) ...[
                                             ClipOval(
                                               child: Image.memory(
-                                                Uri.parse(
-                                                  group.photo!,
-                                                ).data!.contentAsBytes(),
+                                                Uri.parse(group.photo!).data!
+                                                    .contentAsBytes(),
                                                 width: 29,
                                                 height: 29,
                                                 fit: BoxFit.cover,
@@ -205,13 +206,12 @@ class _GroupsDrawerState extends State<GroupsDrawer> {
                           },
                         ),
                       _DrawerLink(
-                        icon: Icons.send,
+                        icon: Icons.feedback_outlined,
                         label: 'Feedback',
-                        onTap: () => chipNotice(
-                          context,
-                          'Feedback will be available in a future version.',
-                          title: 'Feedback',
-                        ),
+                        onTap: () {
+                          Navigator.pop(context);
+                          widget.onFeedback();
+                        },
                       ),
                       _DrawerLink(
                         icon: Icons.info,

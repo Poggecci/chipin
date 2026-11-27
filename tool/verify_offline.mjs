@@ -447,8 +447,45 @@ try {
   assert.deepEqual((await journal()).slice(0, 5), restored);
   await capture("group-imported");
 
+  await evaluate(`(() => {
+    // Intercept the mail app handoff and the PNG download inside the test browser.
+    window.open = (url) => {
+      window.feedbackEmail = url;
+      window.feedbackEmailActivated = navigator.userActivation.isActive;
+    };
+    document.addEventListener("click", (event) => {
+      const link = event.target.closest?.("a[download]");
+      if (link?.download !== "chipin-feedback.png") return;
+      event.preventDefault();
+      window.feedbackPng = fetch(link.href)
+        .then((response) => response.arrayBuffer())
+        .then((file) => Array.from(new Uint8Array(file, 0, 8)));
+    }, { capture: true });
+  })()`);
+  const feedbackText = "Offline feedback & screenshots + café";
+  await tap(28, 28); // Groups drawer
+  await tap(118, 310); // Feedback
+  await capture("feedback-form");
+  await tap(105, 570); // Feedback text field
+  await writeText(feedbackText);
+  await tap(195, 728); // Submit feedback
+  await delay(450); // Let the feedback overlay close behind the review dialog.
+  await capture("feedback-review");
+  await tap(150, 504); // Download screenshot
+  await waitFor(() => evaluate("Boolean(window.feedbackPng)"), "Feedback screenshot was not downloaded.", 5000);
+  assert.deepEqual(await evaluate("window.feedbackPng"), [137, 80, 78, 71, 13, 10, 26, 10]);
+  await tap(290, 566); // Open email
+  await waitFor(() => evaluate("Boolean(window.feedbackEmail)"), "Feedback did not open an email draft.", 5000);
+  const draft = new URL(await evaluate("window.feedbackEmail"));
+  assert.equal(draft.protocol, "mailto:");
+  assert.equal(draft.pathname, "alejandro.cruzado@upr.edu");
+  assert.equal(draft.searchParams.get("subject"), "ChipIn feedback");
+  assert.equal(draft.searchParams.get("body"), feedbackText);
+  assert.equal([...draft.searchParams.keys()].length, 2);
+  assert.equal(await evaluate("window.feedbackEmailActivated"), true);
+
   assert.deepEqual([...external], [], "Application made requests to external origins.");
-  console.log(`ChipIn installability, offline group, expense, payment and photo creation, PDF export, restart, rollback, group transfer, and offline fonts verified at ${appUrl}.`);
+  console.log(`ChipIn installability, offline group, expense, payment and photo creation, PDF export, restart, rollback, group transfer, feedback draft and screenshot, and offline fonts verified at ${appUrl}.`);
 } finally {
   server.close();
   browser.kill();

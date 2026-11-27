@@ -27,8 +27,10 @@ void main() {
   testWidgets('outward swipes open the drawers from the bottom half', (
     tester,
   ) async {
-    await tester.binding.setSurfaceSize(const Size(393, 759));
-    addTearDown(() => tester.binding.setSurfaceSize(null));
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(393, 759);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.view.resetPhysicalSize);
     final store = GroupStore(journal: MemoryGroupJournal(), watch: false);
     await store.ready;
     await store.put(

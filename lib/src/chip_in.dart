@@ -1,9 +1,11 @@
-import 'package:material_ui/material_ui.dart';
+import 'package:feedback_plus/feedback_plus.dart';
 import 'package:intl/intl.dart';
+import 'package:material_ui/material_ui.dart';
 
 import 'app_ui.dart';
 import 'device_picker.dart';
 import 'entry_editor.dart';
+import 'feedback_email.dart';
 import 'group_navigation.dart';
 import 'group_history.dart';
 import 'group_photo.dart';
@@ -20,20 +22,31 @@ class ChipIn extends StatelessWidget {
   final GroupStore? store;
 
   @override
-  Widget build(BuildContext context) => MaterialApp(
-    title: 'ChipIn',
-    debugShowCheckedModeBanner: false,
-    theme: chipTheme(),
-    builder: (context, child) => ColoredBox(
-      color: chipBackground,
-      child: Center(
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 540),
-          child: child,
+  Widget build(BuildContext context) => BetterFeedback(
+    mode: FeedbackMode.navigate,
+    pixelRatio: 1.5,
+    theme: FeedbackThemeData(
+      activeFeedbackModeColor: chipAccent,
+      background: chipBackground,
+      feedbackSheetColor: chipPaper,
+      feedbackSheetHeight: .32,
+      sheetIsDraggable: false,
+    ),
+    child: MaterialApp(
+      title: 'ChipIn',
+      debugShowCheckedModeBanner: false,
+      theme: chipTheme(),
+      builder: (context, child) => ColoredBox(
+        color: chipBackground,
+        child: Center(
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 540),
+            child: child,
+          ),
         ),
       ),
+      home: _Home(store: store),
     ),
-    home: _Home(store: store),
   );
 }
 
@@ -374,6 +387,7 @@ class _HomeState extends State<_Home> {
           onArchived: () => openArchivedGroups(context, _store, _change),
           onReorder: (from, to) => _change(() => _store.reorder(from, to)),
           onNew: _chooseGroupAction,
+          onFeedback: () => openFeedback(context),
         ),
         onAction: (action) => _dispatch(group, action),
         onEntry: (entry) => _entry(context, group.id, entry.kind, entry: entry),

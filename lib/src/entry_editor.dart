@@ -17,6 +17,7 @@ import 'app_ui.dart'
 import 'exchange_rates.dart';
 import 'group_store.dart';
 import 'ledger.dart';
+import 'receipt_scanner.dart';
 
 part 'entry_controls.dart';
 part 'entry_split.dart';
@@ -86,6 +87,7 @@ class _EntryEditorState extends State<_EntryEditor> {
   late String _currency;
   late String _rate;
   late String _category;
+  late String _note;
   late Map<String, int> _contributions;
   late Map<String, int> _recipients;
   late SplitMode _splitMode;
@@ -124,6 +126,7 @@ class _EntryEditorState extends State<_EntryEditor> {
         entry?.exchangeRate ??
         (_usesGroupCurrency ? '1' : _knownRate(_currency) ?? '');
     _category = entry?.category ?? '';
+    _note = entry?.note ?? '';
     _splitMode = entry?.splitMode ?? SplitMode.shares;
     _title = TextEditingController(text: entry?.title);
     _amount = TextEditingController(
@@ -243,7 +246,7 @@ class _EntryEditorState extends State<_EntryEditor> {
       splitMode: _splitMode,
       exchangeRate: _rate,
       category: _category,
-      note: widget.existing?.note ?? '',
+      note: _note,
     );
     final update = widget.onUpdate;
     if (update == null) {
@@ -385,6 +388,28 @@ class _EntryEditorState extends State<_EntryEditor> {
       initial: _rate,
     );
     if (mounted && result != null) setState(() => _rate = result);
+  }
+
+  Future<void> _scanReceipt() async {
+    FocusScope.of(context).unfocus();
+    final result = await openReceiptScanner(
+      context,
+      group: _group,
+      currency: _currency,
+      initialTitle: _title.text.trim(),
+      initialPaidById: _contributions.keys.firstOrNull,
+    );
+    if (!mounted || result == null) return;
+    setState(() {
+      if (_title.text.trim().isEmpty || result.title != 'Receipt') {
+        _title.text = result.title;
+      }
+      _amount.text = amountInput(result.amount, _currency);
+      _contributions = {result.paidByMemberId: result.amount};
+      _recipients = {...result.beneficiaries};
+      _splitMode = SplitMode.amounts;
+      _note = result.note;
+    });
   }
 
   Future<void> _pickCategory() async {
@@ -559,6 +584,13 @@ class _EntryEditorState extends State<_EntryEditor> {
                         padding: const EdgeInsets.all(16),
                       ),
                       const Spacer(),
+                      if (!_isPayment && _canChange)
+                        IconButton(
+                          tooltip: 'Scan receipt',
+                          color: Colors.white,
+                          icon: const Icon(Icons.receipt_long_outlined),
+                          onPressed: _saving ? null : _scanReceipt,
+                        ),
                       _DialogAction(
                         !_editing ? 'SAVE' : (_detailEditing ? 'DONE' : 'EDIT'),
                         color: Colors.white,

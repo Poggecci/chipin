@@ -8,11 +8,13 @@ import 'ledger.dart';
 class WelcomePage extends StatelessWidget {
   const WelcomePage({
     super.key,
+    required this.onScanReceipt,
     required this.onCreate,
     required this.onImport,
     this.onArchived,
   });
 
+  final VoidCallback onScanReceipt;
   final VoidCallback onCreate;
   final VoidCallback onImport;
   final VoidCallback? onArchived;
@@ -41,7 +43,7 @@ class WelcomePage extends StatelessWidget {
                   ),
                   const SizedBox(height: 19),
                   const Text(
-                    'Create a new group or import\na group file.',
+                    'Scan a receipt, create a new group,\nor import a group file.',
                     textAlign: TextAlign.center,
                     style: TextStyle(
                       color: chipTint,
@@ -51,9 +53,18 @@ class WelcomePage extends StatelessWidget {
                   ),
                   const SizedBox(height: 49),
                   ChipPill(
+                    'Scan receipt',
+                    onScanReceipt,
+                    width: 148,
+                    height: 44,
+                    fontSize: 15,
+                    elevation: 0,
+                  ),
+                  const SizedBox(height: 8),
+                  ChipPill(
                     'New group',
                     onCreate,
-                    width: 112,
+                    width: 148,
                     height: 44,
                     fontSize: 15,
                     elevation: 0,
@@ -62,7 +73,7 @@ class WelcomePage extends StatelessWidget {
                   ChipPill(
                     'Import group',
                     onImport,
-                    width: 112,
+                    width: 148,
                     height: 44,
                     fontSize: 15,
                     elevation: 0,

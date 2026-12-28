@@ -24,7 +24,17 @@ Future<String?> pickContactName() async {
   return selected.toDart.firstOrNull?.name.toDart.firstOrNull?.toDart;
 }
 
-Future<String?> pickGroupPhoto({bool camera = false}) async {
+Future<String?> pickGroupPhoto({bool camera = false}) =>
+    _pickPhoto(camera: camera, maxDim: 1200, quality: 0.83);
+
+Future<String?> pickReceiptPhoto({bool camera = false}) =>
+    _pickPhoto(camera: camera, maxDim: 2200, quality: 0.88);
+
+Future<String?> _pickPhoto({
+  required bool camera,
+  required double maxDim,
+  required double quality,
+}) async {
   final input = web.HTMLInputElement()
     ..type = 'file'
     ..accept = 'image/*'
@@ -52,17 +62,21 @@ Future<String?> pickGroupPhoto({bool camera = false}) async {
     input.remove();
   }
   if (file == null) return null;
-  return _imageData(file);
+  return _imageData(file, maxDim: maxDim, quality: quality);
 }
 
-Future<String> _imageData(web.File file) async {
+Future<String> _imageData(
+  web.File file, {
+  required double maxDim,
+  required double quality,
+}) async {
   final url = web.URL.createObjectURL(file);
   try {
     final image = web.HTMLImageElement()..src = url;
     await image.decode().toDart;
     final width = image.naturalWidth;
     final height = image.naturalHeight;
-    final scale = min(1.0, 1200 / max(width, height));
+    final scale = min(1.0, maxDim / max(width, height));
     final scaledWidth = max(1, (width * scale).round());
     final scaledHeight = max(1, (height * scale).round());
     final canvas = web.HTMLCanvasElement()
@@ -80,7 +94,7 @@ Future<String> _imageData(web.File file) async {
       scaledWidth,
       scaledHeight,
     );
-    return canvas.toDataURL('image/jpeg', 0.83.toJS);
+    return canvas.toDataURL('image/jpeg', quality.toJS);
   } finally {
     web.URL.revokeObjectURL(url);
   }

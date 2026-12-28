@@ -15,6 +15,7 @@ import 'group_store.dart';
 import 'group_transfer_ui.dart';
 import 'group_workspace.dart';
 import 'ledger.dart';
+import 'receipt_scanner.dart';
 
 class ChipIn extends StatelessWidget {
   const ChipIn({super.key, this.store});
@@ -50,7 +51,7 @@ class ChipIn extends StatelessWidget {
   );
 }
 
-enum _GroupChoice { create, importFile }
+enum _GroupChoice { scanReceipt, create, importFile }
 
 enum _SettleChoice { suggested, summary }
 
@@ -94,14 +95,48 @@ class _HomeState extends State<_Home> {
   Future<bool> _save(ExpenseGroup group, {ExpenseGroup? expected}) =>
       _change(() => _store.put(group, expected: expected));
 
-  Future<void> _newGroup() async {
+  String _defaultCurrency() {
     final locale = Localizations.localeOf(context).toString();
-    final currency =
-        _store.active?.currency ??
+    return _store.active?.currency ??
         NumberFormat.simpleCurrency(locale: locale).currencyName ??
         'USD';
-    final group = await createGroup(context, currency);
+  }
+
+  Future<void> _newGroup() async {
+    final group = await createGroup(context, _defaultCurrency());
     if (group != null && mounted) await _save(group);
+  }
+
+  Future<void> _newGroupFromReceipt() async {
+    final currency = _defaultCurrency();
+    final result = await openReceiptScanner(
+      context,
+      currency: currency,
+    );
+    if (result == null || !mounted) return;
+    final entry = LedgerEntry(
+      id: newId(),
+      kind: EntryKind.expense,
+      title: result.title,
+      date: DateUtils.dateOnly(DateTime.now()),
+      createdAt: DateTime.now(),
+      currency: result.currency,
+      amount: result.amount,
+      baseAmount: result.amount,
+      paidBy: {result.paidByMemberId: result.amount},
+      beneficiaries: result.beneficiaries,
+      splitMode: SplitMode.amounts,
+      exchangeRate: '1',
+      note: result.note,
+    );
+    final group = ExpenseGroup(
+      id: newId(),
+      name: result.title,
+      currency: result.currency,
+      members: result.members,
+      entries: [entry],
+    );
+    await _save(group);
   }
 
   Future<void> _importGroup() async {
@@ -110,6 +145,11 @@ class _HomeState extends State<_Home> {
 
   Future<void> _chooseGroupAction() async {
     final choice = await showActions<_GroupChoice>(context, const [
+      (
+        value: _GroupChoice.scanReceipt,
+        icon: Icons.receipt_long_outlined,
+        label: 'Scan receipt',
+      ),
       (
         value: _GroupChoice.create,
         icon: Icons.add_circle_outline,
@@ -122,6 +162,7 @@ class _HomeState extends State<_Home> {
       ),
     ]);
     if (!mounted) return;
+    if (choice == _GroupChoice.scanReceipt) await _newGroupFromReceipt();
     if (choice == _GroupChoice.create) await _newGroup();
     if (choice == _GroupChoice.importFile) await _importGroup();
   }
@@ -154,6 +195,8 @@ class _HomeState extends State<_Home> {
     switch (action) {
       case GroupAction.expense:
         await _entry(context, group.id, EntryKind.expense);
+      case GroupAction.scanReceipt:
+        await _scanReceipt(context, group.id);
       case GroupAction.payment:
         await _entry(context, group.id, EntryKind.payment);
       case GroupAction.person:
@@ -236,6 +279,50 @@ class _HomeState extends State<_Home> {
       case GroupAction.archive:
         await _archiveGroup(group);
     }
+  }
+
+  Future<void> _scanReceipt(BuildContext routeContext, String groupId) async {
+    final group = _store.byId(groupId);
+    if (group == null || !routeContext.mounted) return;
+    if (group.members.isEmpty) {
+      chipNotice(routeContext, 'Add at least one person to the group first.');
+      return;
+    }
+    final result = await openReceiptScanner(routeContext, group: group);
+    if (result == null || !mounted) return;
+    final current = _store.byId(groupId);
+    if (current == null) return;
+    final existingById = {for (final m in current.members) m.id: m};
+    final mergedMembers = [
+      ...current.members,
+      for (final m in result.members)
+        if (!existingById.containsKey(m.id)) m,
+    ];
+    final ids = mergedMembers.map((member) => member.id).toSet();
+    if (!ids.contains(result.paidByMemberId) ||
+        !ids.containsAll(result.beneficiaries.keys)) {
+      chipNotice(
+        context,
+        'The group members changed. Reopen the receipt and try again.',
+      );
+      return;
+    }
+    final entry = LedgerEntry(
+      id: newId(),
+      kind: EntryKind.expense,
+      title: result.title,
+      date: DateUtils.dateOnly(DateTime.now()),
+      createdAt: DateTime.now(),
+      currency: result.currency,
+      amount: result.amount,
+      baseAmount: result.amount,
+      paidBy: {result.paidByMemberId: result.amount},
+      beneficiaries: result.beneficiaries,
+      splitMode: SplitMode.amounts,
+      exchangeRate: '1',
+      note: result.note,
+    );
+    await _save(current.copyWith(members: mergedMembers).withEntry(entry));
   }
 
   Future<void> _entry(
@@ -367,6 +454,7 @@ class _HomeState extends State<_Home> {
       }
       if (group == null) {
         return WelcomePage(
+          onScanReceipt: _newGroupFromReceipt,
           onCreate: _newGroup,
           onImport: _importGroup,
           onArchived: _store.archivedGroups.isEmpty

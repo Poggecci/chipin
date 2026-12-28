@@ -12,7 +12,7 @@ const chipPaper = Colors.white;
 const chipInk = Color(0xFF241E30);
 const chipMuted = Color(0xFF6A6374);
 
-enum ChipLineGlyph { basket, arrow, person }
+enum ChipLineGlyph { basket, arrow, person, receipt }
 
 class ChipLineIcon extends StatelessWidget {
   const ChipLineIcon(this.glyph, {super.key, this.size = 24});
@@ -84,6 +84,24 @@ class _ChipLinePainter extends CustomPainter {
             ..lineTo(20, 20),
           paint,
         );
+      case ChipLineGlyph.receipt:
+        canvas.drawPath(
+          Path()
+            ..moveTo(5.5, 4)
+            ..lineTo(18.5, 4)
+            ..lineTo(18.5, 20)
+            ..lineTo(16.2, 18.4)
+            ..lineTo(14.0, 20)
+            ..lineTo(12.0, 18.4)
+            ..lineTo(10.0, 20)
+            ..lineTo(7.8, 18.4)
+            ..lineTo(5.5, 20)
+            ..close(),
+          paint,
+        );
+        canvas.drawLine(const Offset(8.5, 8.5), const Offset(15.5, 8.5), paint);
+        canvas.drawLine(const Offset(8.5, 11.8), const Offset(15.5, 11.8), paint);
+        canvas.drawLine(const Offset(8.5, 15.1), const Offset(13.0, 15.1), paint);
     }
   }
 

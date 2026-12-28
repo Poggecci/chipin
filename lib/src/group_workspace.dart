@@ -7,6 +7,7 @@ enum GroupTab { overview, expenses }
 
 enum GroupAction {
   expense,
+  scanReceipt,
   payment,
   person,
   settle,
@@ -200,6 +201,13 @@ class _GroupWorkspaceState extends State<GroupWorkspace> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.end,
                 children: [
+                  _AddAction(
+                    label: 'Scan receipt',
+                    subtitle: 'Highlight items from a photo',
+                    icon: ChipLineGlyph.receipt,
+                    onPressed: () => _start(GroupAction.scanReceipt),
+                  ),
+                  const SizedBox(height: 18),
                   _AddAction(
                     label: 'New expense',
                     subtitle: 'A purchase made for the group',

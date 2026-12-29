@@ -17,6 +17,7 @@ class ReceiptSummarySheet extends StatefulWidget {
     required this.onToggleExpanded,
     required this.onChangeManualTotal,
     required this.onChangeManualTip,
+    this.readOnly = false,
   });
 
   final ReceiptSummary summary;
@@ -28,6 +29,7 @@ class ReceiptSummarySheet extends StatefulWidget {
   final VoidCallback onToggleExpanded;
   final ValueChanged<double?> onChangeManualTotal;
   final ValueChanged<double?> onChangeManualTip;
+  final bool readOnly;
 
   @override
   State<ReceiptSummarySheet> createState() => _ReceiptSummarySheetState();
@@ -299,6 +301,7 @@ class _ReceiptSummarySheetState extends State<ReceiptSummarySheet> {
                                     width: 84,
                                     child: TextField(
                                       controller: _totalController,
+                                      readOnly: widget.readOnly,
                                       cursorColor: chipAccent,
                                       keyboardType:
                                           const TextInputType.numberWithOptions(
@@ -371,7 +374,8 @@ class _ReceiptSummarySheetState extends State<ReceiptSummarySheet> {
                                     ),
                                   ),
                                   const SizedBox(width: 6),
-                                  for (final pct in const [15, 18, 20, 22])
+                                  if (!widget.readOnly)
+                                    for (final pct in const [15, 18, 20, 22])
                                     Padding(
                                       padding: const EdgeInsets.only(right: 4),
                                       child: GestureDetector(
@@ -424,6 +428,7 @@ class _ReceiptSummarySheetState extends State<ReceiptSummarySheet> {
                                     width: 72,
                                     child: TextField(
                                       controller: _tipController,
+                                      readOnly: widget.readOnly,
                                       cursorColor: chipAccent,
                                       keyboardType:
                                           const TextInputType.numberWithOptions(

@@ -17,6 +17,7 @@ import 'app_ui.dart'
 import 'exchange_rates.dart';
 import 'group_store.dart';
 import 'ledger.dart';
+import 'receipt_model.dart';
 import 'receipt_scanner.dart';
 
 part 'entry_controls.dart';
@@ -88,6 +89,9 @@ class _EntryEditorState extends State<_EntryEditor> {
   late String _rate;
   late String _category;
   late String _note;
+  late ReceiptRecord? _receipt;
+  String? _pendingReceiptImage;
+  List<Member>? _pendingReceiptMembers;
   late Map<String, int> _contributions;
   late Map<String, int> _recipients;
   late SplitMode _splitMode;
@@ -127,6 +131,7 @@ class _EntryEditorState extends State<_EntryEditor> {
         (_usesGroupCurrency ? '1' : _knownRate(_currency) ?? '');
     _category = entry?.category ?? '';
     _note = entry?.note ?? '';
+    _receipt = entry?.receipt;
     _splitMode = entry?.splitMode ?? SplitMode.shares;
     _title = TextEditingController(text: entry?.title);
     _amount = TextEditingController(
@@ -247,6 +252,7 @@ class _EntryEditorState extends State<_EntryEditor> {
       exchangeRate: _rate,
       category: _category,
       note: _note,
+      receipt: _receipt,
     );
     final update = widget.onUpdate;
     if (update == null) {
@@ -254,6 +260,32 @@ class _EntryEditorState extends State<_EntryEditor> {
       return;
     }
     setState(() => _saving = true);
+    if ((_pendingReceiptImage != null || _pendingReceiptMembers != null) &&
+        widget.saveGroup != null) {
+      var current = widget.store?.byId(_group.id) ?? _group;
+      var changed = false;
+      if (_pendingReceiptMembers != null) {
+        final existingIds = {for (final m in current.members) m.id};
+        final extras = [
+          for (final m in _pendingReceiptMembers!)
+            if (!existingIds.contains(m.id)) m,
+        ];
+        if (extras.isNotEmpty) {
+          current = current.copyWith(members: [...current.members, ...extras]);
+          changed = true;
+        }
+        _pendingReceiptMembers = null;
+      }
+      if (_pendingReceiptImage != null && _receipt?.imageId != null) {
+        current = current.withReceiptImage(
+          _receipt!.imageId!,
+          _pendingReceiptImage!,
+        );
+        _pendingReceiptImage = null;
+        changed = true;
+      }
+      if (changed) await widget.saveGroup!(current);
+    }
     final saved = await update(result);
     if (!mounted) return;
     setState(() {
@@ -390,14 +422,22 @@ class _EntryEditorState extends State<_EntryEditor> {
     if (mounted && result != null) setState(() => _rate = result);
   }
 
-  Future<void> _scanReceipt() async {
+  Future<void> _scanReceipt({bool audit = false}) async {
     FocusScope.of(context).unfocus();
+    final currentGroup = widget.store?.byId(_group.id) ?? _group;
+    final imageId = _receipt?.imageId;
+    final existingImage =
+        _pendingReceiptImage ??
+        (imageId != null ? currentGroup.receiptImages[imageId] : null);
     final result = await openReceiptScanner(
       context,
-      group: _group,
+      group: currentGroup,
       currency: _currency,
       initialTitle: _title.text.trim(),
       initialPaidById: _contributions.keys.firstOrNull,
+      initialReceipt: _receipt,
+      initialImageDataUrl: existingImage,
+      readOnly: audit,
     );
     if (!mounted || result == null) return;
     setState(() {
@@ -409,7 +449,15 @@ class _EntryEditorState extends State<_EntryEditor> {
       _recipients = {...result.beneficiaries};
       _splitMode = SplitMode.amounts;
       _note = result.note;
+      _receipt = result.receipt;
+      _pendingReceiptMembers = result.members;
+      if (result.imageDataUrl != null) {
+        _pendingReceiptImage = result.imageDataUrl;
+      }
     });
+    if (audit && _editing && !_detailEditing) {
+      await _save();
+    }
   }
 
   Future<void> _pickCategory() async {
@@ -518,6 +566,21 @@ class _EntryEditorState extends State<_EntryEditor> {
             ),
           ],
         ),
+        if (!_isPayment && _receipt != null) ...[
+          const SizedBox(height: 22),
+          _EditorBlock(
+            children: [
+              _EditorRow(
+                label: 'Receipt',
+                value: _receipt!.itemCount > 0
+                    ? '${_receipt!.itemCount} ${_receipt!.itemCount == 1 ? 'item' : 'items'} · View'
+                    : 'View split',
+                emphasized: true,
+                onTap: () => _scanReceipt(audit: !_canChange),
+              ),
+            ],
+          ),
+        ],
         if (_expanded) ...[
           const SizedBox(height: 22),
           _EditorBlock(

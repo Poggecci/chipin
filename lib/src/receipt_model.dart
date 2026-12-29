@@ -252,6 +252,29 @@ final class ReceiptSummary {
   final double unassignedItemsSum;
 }
 
+/// Persistent audit record of a receipt's highlights, OCR provenance, and split settings.
+final class ReceiptRecord {
+  ReceiptRecord({
+    this.imageId,
+    this.splitMode = ReceiptSplitMode.itemized,
+    Iterable<ReceiptHighlight> highlights = const [],
+    this.manualTotal,
+    this.manualTip,
+    Iterable<String> evenMemberIds = const [],
+  }) : highlights = List.unmodifiable(highlights),
+       evenMemberIds = Set.unmodifiable(evenMemberIds);
+
+  final String? imageId;
+  final ReceiptSplitMode splitMode;
+  final List<ReceiptHighlight> highlights;
+  final double? manualTotal;
+  final double? manualTip;
+  final Set<String> evenMemberIds;
+
+  int get itemCount =>
+      highlights.where((h) => h.role == HighlightRole.item).length;
+}
+
 final class ReceiptSplitResult {
   const ReceiptSplitResult({
     required this.title,
@@ -261,6 +284,8 @@ final class ReceiptSplitResult {
     required this.beneficiaries,
     required this.members,
     required this.note,
+    required this.receipt,
+    this.imageDataUrl,
   });
 
   final String title;
@@ -276,6 +301,12 @@ final class ReceiptSplitResult {
   /// Full list of members (including any added or renamed during scanning).
   final List<Member> members;
   final String note;
+
+  /// Structured annotations and OCR metadata to persist on the [LedgerEntry].
+  final ReceiptRecord receipt;
+
+  /// Compressed receipt photo data URL if a new or updated photo was attached.
+  final String? imageDataUrl;
 }
 
 /// Computes how much of a single item highlight each member owes (before multiplier).

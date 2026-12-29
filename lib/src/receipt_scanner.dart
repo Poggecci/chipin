@@ -7,6 +7,7 @@ import 'package:material_ui/material_ui.dart';
 
 import 'app_ui.dart';
 import 'device_picker.dart';
+import 'group_setup.dart' show parsePersonNames;
 import 'ledger.dart';
 import 'receipt_canvas.dart';
 import 'receipt_highlight_editor.dart';
@@ -21,6 +22,9 @@ Future<ReceiptSplitResult?> openReceiptScanner(
   String? currency,
   String? initialTitle,
   String? initialPaidById,
+  ReceiptRecord? initialReceipt,
+  String? initialImageDataUrl,
+  bool readOnly = false,
   ReceiptOcrEngine ocr = const DefaultReceiptOcrEngine(),
 }) => Navigator.of(context).push<ReceiptSplitResult>(
   MaterialPageRoute(
@@ -29,6 +33,9 @@ Future<ReceiptSplitResult?> openReceiptScanner(
       currency: currency ?? group?.currency ?? 'USD',
       initialTitle: initialTitle,
       initialPaidById: initialPaidById,
+      initialReceipt: initialReceipt,
+      initialImageDataUrl: initialImageDataUrl,
+      readOnly: readOnly,
       ocr: ocr,
     ),
   ),
@@ -43,6 +50,9 @@ class ReceiptScannerPage extends StatefulWidget {
     required this.currency,
     this.initialTitle,
     this.initialPaidById,
+    this.initialReceipt,
+    this.initialImageDataUrl,
+    this.readOnly = false,
     this.ocr = const DefaultReceiptOcrEngine(),
   });
 
@@ -50,6 +60,9 @@ class ReceiptScannerPage extends StatefulWidget {
   final String currency;
   final String? initialTitle;
   final String? initialPaidById;
+  final ReceiptRecord? initialReceipt;
+  final String? initialImageDataUrl;
+  final bool readOnly;
   final ReceiptOcrEngine ocr;
 
   @override
@@ -63,10 +76,13 @@ class _ReceiptScannerPageState extends State<ReceiptScannerPage> {
   late final TextEditingController _evenTipController;
 
   late String _paidByMemberId;
-  ReceiptSplitMode _splitMode = ReceiptSplitMode.itemized;
+  late ReceiptSplitMode _splitMode;
   late Set<String> _evenMemberIds;
+  late bool _readOnly;
   ReceiptTool _activeTool = const PanTool();
 
+  String? _imageId;
+  bool _imageDirty = false;
   Uint8List? _imageBytes;
   String? _imageDataUrl;
   Size? _imageSize;
@@ -77,7 +93,7 @@ class _ReceiptScannerPageState extends State<ReceiptScannerPage> {
   Future<List<DetectedPrice>>? _scanFuture;
   int _imageGeneration = 0;
 
-  List<ReceiptHighlight> _highlights = const [];
+  late List<ReceiptHighlight> _highlights;
   String? _selectedHighlightId;
   double? _manualTotal;
   double? _manualTip;
@@ -87,6 +103,7 @@ class _ReceiptScannerPageState extends State<ReceiptScannerPage> {
   @override
   void initState() {
     super.initState();
+    _readOnly = widget.readOnly;
     final existing = widget.group?.members ?? const <Member>[];
     if (existing.isEmpty) {
       _members = [Member(newId(), 'You')];
@@ -97,14 +114,41 @@ class _ReceiptScannerPageState extends State<ReceiptScannerPage> {
     _paidByMemberId =
         widget.initialPaidById ??
         (_members.isNotEmpty ? _members.first.id : '');
-    _evenMemberIds = _members.map((m) => m.id).toSet();
+
+    final initial = widget.initialReceipt;
+    _splitMode = initial?.splitMode ?? ReceiptSplitMode.itemized;
+    _highlights = initial != null ? [...initial.highlights] : const [];
+    _highlightCounter = _highlights.length;
+    _manualTotal = initial?.manualTotal;
+    _manualTip = initial?.manualTip;
+    _imageId = initial?.imageId;
+    _evenMemberIds =
+        initial != null && initial.evenMemberIds.isNotEmpty
+        ? {...initial.evenMemberIds}
+        : _members.map((m) => m.id).toSet();
+
     _titleController = TextEditingController(
       text: widget.initialTitle?.trim().isNotEmpty == true
           ? widget.initialTitle!.trim()
           : '',
     );
-    _evenTotalController = TextEditingController();
-    _evenTipController = TextEditingController();
+    _evenTotalController = TextEditingController(
+      text: _manualTotal?.toStringAsFixed(2) ?? '',
+    );
+    _evenTipController = TextEditingController(
+      text: _manualTip?.toStringAsFixed(2) ?? '',
+    );
+
+    final initialImg = widget.initialImageDataUrl;
+    if (initialImg != null && initialImg.isNotEmpty) {
+      unawaited(
+        _setImageDataUrl(
+          initialImg,
+          preserveHighlights: true,
+          runOcr: !_readOnly,
+        ),
+      );
+    }
   }
 
   @override
@@ -127,7 +171,12 @@ class _ReceiptScannerPageState extends State<ReceiptScannerPage> {
   String? get _payerName =>
       _members.where((m) => m.id == _paidByMemberId).firstOrNull?.name;
 
-  Future<void> _setImageDataUrl(String dataUrl, {String? suggestedTitle}) async {
+  Future<void> _setImageDataUrl(
+    String dataUrl, {
+    String? suggestedTitle,
+    bool preserveHighlights = false,
+    bool runOcr = true,
+  }) async {
     setState(() => _loadError = null);
     try {
       final bytes = Uri.parse(dataUrl).data!.contentAsBytes();
@@ -142,42 +191,66 @@ class _ReceiptScannerPageState extends State<ReceiptScannerPage> {
 
       if (!mounted) return;
       final gen = ++_imageGeneration;
-      widget.ocr.warmup();
+      if (runOcr) widget.ocr.warmup();
 
       setState(() {
         _imageBytes = bytes;
         _imageDataUrl = dataUrl;
         _imageSize = size;
-        _highlights = const [];
+        if (!preserveHighlights) {
+          _imageId = newId();
+          _imageDirty = true;
+          _highlights = const [];
+          _manualTotal = null;
+          _manualTip = null;
+        }
         _detectedPrices = const [];
         _selectedHighlightId = null;
-        _manualTotal = null;
-        _manualTip = null;
         _activeTool = const PanTool();
-        _scanStatus = _ScanStatus.scanning;
+        _scanStatus = runOcr ? _ScanStatus.scanning : _ScanStatus.done;
         if (suggestedTitle != null && _titleController.text.trim().isEmpty) {
           _titleController.text = suggestedTitle;
         }
       });
 
-      final future = widget.ocr.scanReceiptPrices(dataUrl);
-      _scanFuture = future;
-      try {
-        final prices = await future;
-        if (!mounted || gen != _imageGeneration) return;
-        setState(() {
-          _detectedPrices = prices;
-          _scanStatus = _ScanStatus.done;
-        });
-      } catch (_) {
-        if (!mounted || gen != _imageGeneration) return;
-        setState(() => _scanStatus = _ScanStatus.done);
-      }
+      if (!runOcr) return;
+      _startOcrScan(dataUrl, gen);
     } catch (_) {
       if (!mounted) return;
       setState(() {
         _loadError = 'Could not load that photo. Try uploading another image.';
       });
+    }
+  }
+
+  void _startOcrScan(String dataUrl, int gen) {
+    final future = widget.ocr.scanReceiptPrices(dataUrl);
+    _scanFuture = future;
+    future
+        .then((prices) {
+          if (!mounted || gen != _imageGeneration) return;
+          setState(() {
+            _detectedPrices = prices;
+            _scanStatus = _ScanStatus.done;
+          });
+        })
+        .catchError((_) {
+          if (!mounted || gen != _imageGeneration) return;
+          setState(() => _scanStatus = _ScanStatus.done);
+        });
+  }
+
+  void _unlockEditing() {
+    setState(() {
+      _readOnly = false;
+      if (_imageDataUrl != null && _detectedPrices.isEmpty) {
+        _scanStatus = _ScanStatus.scanning;
+      }
+    });
+    final dataUrl = _imageDataUrl;
+    if (dataUrl != null && _detectedPrices.isEmpty) {
+      widget.ocr.warmup();
+      _startOcrScan(dataUrl, _imageGeneration);
     }
   }
 
@@ -403,6 +476,7 @@ class _ReceiptScannerPageState extends State<ReceiptScannerPage> {
       highlight: highlight,
       members: _members,
       currency: widget.currency,
+      readOnly: _readOnly,
       onUpdate: (updated) => _patchHighlight(id, (_) => updated),
       onDelete: () => _deleteHighlight(id),
     );
@@ -410,190 +484,58 @@ class _ReceiptScannerPageState extends State<ReceiptScannerPage> {
   }
 
   Future<void> _openPeopleSheet() async {
-    final nameController = TextEditingController();
-    final nameFocus = FocusNode();
+    final existingIds = {
+      for (final m in widget.group?.members ?? const <Member>[]) m.id,
+    };
     await showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
       backgroundColor: Colors.transparent,
-      builder: (sheetContext) => StatefulBuilder(
-        builder: (sheetContext, setSheetState) {
-          void addPerson() {
-            final trimmed = nameController.text.trim();
-            if (trimmed.isEmpty) return;
-            if (_members.any(
-              (m) => m.name.toLowerCase() == trimmed.toLowerCase(),
-            )) {
-              return;
+      builder: (_) => _PeopleSheet(
+        members: _members,
+        canRemoveMember: (member) =>
+            !existingIds.contains(member.id) &&
+            _members.length > 1 &&
+            !_highlights.any((h) => h.assignees.contains(member.id)),
+        onAddNames: (names) {
+          final addedMembers = [
+            for (final name in names) Member(newId(), name),
+          ];
+          setState(() {
+            _members = [..._members, ...addedMembers];
+            _evenMemberIds = {
+              ..._evenMemberIds,
+              for (final m in addedMembers) m.id,
+            };
+            if (_splitMode == ReceiptSplitMode.itemized) {
+              _activeTool = PersonTool(addedMembers.first.id);
             }
-            final member = Member(newId(), trimmed);
-            setState(() {
-              _members = [..._members, member];
-              _evenMemberIds = {..._evenMemberIds, member.id};
-              if (_splitMode == ReceiptSplitMode.itemized) {
-                _activeTool = PersonTool(member.id);
-              }
-            });
-            setSheetState(() {});
-            nameController.clear();
-            nameFocus.requestFocus();
-          }
-
-          return Padding(
-            padding: EdgeInsets.only(
-              bottom: MediaQuery.viewInsetsOf(sheetContext).bottom,
-            ),
-            child: Container(
-              constraints: BoxConstraints(
-                maxHeight: MediaQuery.sizeOf(sheetContext).height * 0.75,
-              ),
-              decoration: const BoxDecoration(
-                color: chipPaper,
-                borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
-              ),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Padding(
-                    padding: const EdgeInsets.fromLTRB(20, 14, 12, 12),
-                    child: Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                      children: [
-                        const Text(
-                          'People',
-                          style: TextStyle(
-                            color: chipInk,
-                            fontSize: 16,
-                            fontWeight: FontWeight.w600,
-                          ),
-                        ),
-                        IconButton(
-                          icon: const Icon(Icons.close, color: chipMuted),
-                          onPressed: () => Navigator.of(sheetContext).pop(),
-                        ),
-                      ],
-                    ),
-                  ),
-                  const Divider(height: 1, color: Color(0xFFE5E0EB)),
-                  Padding(
-                    padding: const EdgeInsets.fromLTRB(16, 14, 16, 10),
-                    child: Row(
-                      children: [
-                        Expanded(
-                          child: Container(
-                            padding: const EdgeInsets.symmetric(horizontal: 12),
-                            decoration: BoxDecoration(
-                              color: chipBackground,
-                              borderRadius: BorderRadius.circular(12),
-                              border: Border.all(
-                                color: const Color(0xFFD8D0E4),
-                              ),
-                            ),
-                            child: TextField(
-                              key: const Key('receipt-add-person-input'),
-                              controller: nameController,
-                              focusNode: nameFocus,
-                              autofocus: true,
-                              cursorColor: chipAccent,
-                              textCapitalization: TextCapitalization.words,
-                              textInputAction: TextInputAction.done,
-                              style: const TextStyle(
-                                color: chipInk,
-                                fontSize: 14,
-                              ),
-                              decoration: const InputDecoration(
-                                hintText: 'Add person name...',
-                                hintStyle: TextStyle(color: Color(0xFF9E9E9E)),
-                                border: InputBorder.none,
-                                contentPadding: EdgeInsets.symmetric(
-                                  vertical: 11,
-                                ),
-                              ),
-                              onSubmitted: (_) => addPerson(),
-                            ),
-                          ),
-                        ),
-                        const SizedBox(width: 8),
-                        ElevatedButton(
-                          key: const Key('receipt-add-person-submit'),
-                          style: ElevatedButton.styleFrom(
-                            backgroundColor: chipAccent,
-                            foregroundColor: Colors.white,
-                            elevation: 0,
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 18,
-                              vertical: 12,
-                            ),
-                            shape: const StadiumBorder(),
-                          ),
-                          onPressed: addPerson,
-                          child: const Text(
-                            'Add',
-                            style: TextStyle(
-                              fontSize: 13,
-                              fontWeight: FontWeight.w600,
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                  Flexible(
-                    child: ListView.separated(
-                      shrinkWrap: true,
-                      padding: const EdgeInsets.fromLTRB(16, 4, 16, 16),
-                      itemCount: _members.length,
-                      separatorBuilder: (_, _) => const SizedBox(height: 6),
-                      itemBuilder: (context, index) {
-                        final member = _members[index];
-                        return Container(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 12,
-                            vertical: 10,
-                          ),
-                          decoration: BoxDecoration(
-                            color: chipBackground,
-                            borderRadius: BorderRadius.circular(12),
-                            border: Border.all(
-                              color: const Color(0xFFE5E0EB),
-                            ),
-                          ),
-                          child: Row(
-                            children: [
-                              Container(
-                                width: 12,
-                                height: 12,
-                                decoration: BoxDecoration(
-                                  color: receiptMemberColor(index),
-                                  shape: BoxShape.circle,
-                                ),
-                              ),
-                              const SizedBox(width: 10),
-                              Expanded(
-                                child: Text(
-                                  member.name,
-                                  style: const TextStyle(
-                                    color: chipInk,
-                                    fontSize: 14,
-                                    fontWeight: FontWeight.w500,
-                                  ),
-                                ),
-                              ),
-                            ],
-                          ),
-                        );
-                      },
-                    ),
-                  ),
-                ],
-              ),
-            ),
+          });
+          return _members;
+        },
+        onRemoveMember: (member) {
+          if (_members.length <= 1) return _members;
+          final isUsed = _highlights.any(
+            (h) => h.assignees.contains(member.id),
           );
+          if (isUsed) return _members;
+          setState(() {
+            _members = _members.where((m) => m.id != member.id).toList();
+            _evenMemberIds = {..._evenMemberIds}..remove(member.id);
+            if (_evenMemberIds.isEmpty) {
+              _evenMemberIds = {_members.first.id};
+            }
+            if (_paidByMemberId == member.id) {
+              _paidByMemberId = _members.first.id;
+            }
+            if (_activeTool == PersonTool(member.id)) {
+              _activeTool = PersonTool(_members.first.id);
+            }
+          });
+          return _members;
         },
       ),
     );
-    nameController.dispose();
-    nameFocus.dispose();
   }
 
   void _saveSplit() {
@@ -621,6 +563,18 @@ class _ReceiptScannerPageState extends State<ReceiptScannerPage> {
       payerName: _payerName,
     );
 
+    final imageId = _imageDataUrl != null ? (_imageId ?? newId()) : null;
+    final receipt = ReceiptRecord(
+      imageId: imageId,
+      splitMode: _splitMode,
+      highlights: _highlights,
+      manualTotal: _manualTotal,
+      manualTip: _manualTip,
+      evenMemberIds: _splitMode == ReceiptSplitMode.even
+          ? _evenMemberIds
+          : const {},
+    );
+
     Navigator.of(context).pop(
       ReceiptSplitResult(
         title: title,
@@ -630,6 +584,8 @@ class _ReceiptScannerPageState extends State<ReceiptScannerPage> {
         beneficiaries: split.beneficiaries,
         members: List.unmodifiable(_members),
         note: note,
+        receipt: receipt,
+        imageDataUrl: _imageDirty ? _imageDataUrl : null,
       ),
     );
   }
@@ -661,7 +617,7 @@ class _ReceiptScannerPageState extends State<ReceiptScannerPage> {
         child: Column(
           children: [
             _buildTopBar(canSave: canSave, hasImage: hasImage),
-            _buildModeSwitcher(isEvenMode: isEvenMode),
+            if (!_readOnly) _buildModeSwitcher(isEvenMode: isEvenMode),
             Expanded(
               child: !hasImage && isEvenMode
                   ? _buildEvenOnlyBody(summary)
@@ -677,6 +633,7 @@ class _ReceiptScannerPageState extends State<ReceiptScannerPage> {
                 manualTotal: _manualTotal,
                 manualTip: _manualTip,
                 expanded: _summaryExpanded,
+                readOnly: _readOnly,
                 onToggleExpanded: () =>
                     setState(() => _summaryExpanded = !_summaryExpanded),
                 onChangeManualTotal: (v) => setState(() => _manualTotal = v),
@@ -702,26 +659,42 @@ class _ReceiptScannerPageState extends State<ReceiptScannerPage> {
                 onPressed: () => Navigator.of(context).maybePop(),
               ),
               Expanded(
-                child: TextField(
-                  key: const Key('receipt-title'),
-                  controller: _titleController,
-                  cursorColor: Colors.white,
-                  style: const TextStyle(
-                    color: Colors.white,
-                    fontSize: 18,
-                    fontWeight: FontWeight.w500,
-                  ),
-                  decoration: const InputDecoration(
-                    hintText: 'Receipt title...',
-                    hintStyle: TextStyle(color: chipTint, fontSize: 18),
-                    border: InputBorder.none,
-                    isDense: true,
-                    contentPadding: EdgeInsets.symmetric(
-                      horizontal: 4,
-                      vertical: 8,
-                    ),
-                  ),
-                ),
+                child: _readOnly
+                    ? Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 4),
+                        child: Text(
+                          _titleController.text.trim().isEmpty
+                              ? 'Receipt'
+                              : _titleController.text.trim(),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            color: Colors.white,
+                            fontSize: 18,
+                            fontWeight: FontWeight.w500,
+                          ),
+                        ),
+                      )
+                    : TextField(
+                        key: const Key('receipt-title'),
+                        controller: _titleController,
+                        cursorColor: Colors.white,
+                        style: const TextStyle(
+                          color: Colors.white,
+                          fontSize: 18,
+                          fontWeight: FontWeight.w500,
+                        ),
+                        decoration: const InputDecoration(
+                          hintText: 'Receipt title...',
+                          hintStyle: TextStyle(color: chipTint, fontSize: 18),
+                          border: InputBorder.none,
+                          isDense: true,
+                          contentPadding: EdgeInsets.symmetric(
+                            horizontal: 4,
+                            vertical: 8,
+                          ),
+                        ),
+                      ),
               ),
               if (_members.isNotEmpty)
                 Container(
@@ -740,66 +713,90 @@ class _ReceiptScannerPageState extends State<ReceiptScannerPage> {
                         color: chipTint,
                       ),
                       const SizedBox(width: 4),
-                      DropdownButtonHideUnderline(
-                        child: DropdownButton<String>(
-                          value: _paidByMemberId,
-                          dropdownColor: chipPaper,
-                          iconSize: 16,
-                          iconEnabledColor: Colors.white,
-                          selectedItemBuilder: (context) => [
-                            for (final m in _members)
-                              Center(
-                                child: ConstrainedBox(
-                                  constraints: const BoxConstraints(
-                                    maxWidth: 74,
-                                  ),
-                                  child: Text(
-                                    m.name,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: const TextStyle(
-                                      color: Colors.white,
-                                      fontSize: 12,
-                                      fontWeight: FontWeight.w600,
+                      if (_readOnly)
+                        ConstrainedBox(
+                          constraints: const BoxConstraints(maxWidth: 84),
+                          child: Text(
+                            _payerName ?? '',
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              color: Colors.white,
+                              fontSize: 12,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                        )
+                      else
+                        DropdownButtonHideUnderline(
+                          child: DropdownButton<String>(
+                            value: _paidByMemberId,
+                            dropdownColor: chipPaper,
+                            iconSize: 16,
+                            iconEnabledColor: Colors.white,
+                            selectedItemBuilder: (context) => [
+                              for (final m in _members)
+                                Center(
+                                  child: ConstrainedBox(
+                                    constraints: const BoxConstraints(
+                                      maxWidth: 74,
+                                    ),
+                                    child: Text(
+                                      m.name,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: const TextStyle(
+                                        color: Colors.white,
+                                        fontSize: 12,
+                                        fontWeight: FontWeight.w600,
+                                      ),
                                     ),
                                   ),
                                 ),
-                              ),
-                          ],
-                          items: [
-                            for (final m in _members)
-                              DropdownMenuItem(
-                                value: m.id,
-                                child: Text(
-                                  m.name,
-                                  style: const TextStyle(
-                                    color: chipInk,
-                                    fontSize: 13,
-                                    fontWeight: FontWeight.w500,
+                            ],
+                            items: [
+                              for (final m in _members)
+                                DropdownMenuItem(
+                                  value: m.id,
+                                  child: Text(
+                                    m.name,
+                                    style: const TextStyle(
+                                      color: chipInk,
+                                      fontSize: 13,
+                                      fontWeight: FontWeight.w500,
+                                    ),
                                   ),
                                 ),
-                              ),
-                          ],
-                          onChanged: (v) {
-                            if (v != null) setState(() => _paidByMemberId = v);
-                          },
+                            ],
+                            onChanged: (v) {
+                              if (v != null) {
+                                setState(() => _paidByMemberId = v);
+                              }
+                            },
+                          ),
                         ),
-                      ),
                     ],
                   ),
                 ),
-              if (hasImage)
+              if (hasImage && !_readOnly)
                 IconButton(
                   tooltip: 'Replace receipt photo',
                   color: Colors.white,
                   icon: const Icon(Icons.camera_alt_outlined, size: 20),
                   onPressed: () => _pickPhoto(camera: false),
                 ),
-              ChipHeaderAction(
-                'SAVE',
-                _saveSplit,
-                key: const Key('receipt-save'),
-                color: canSave ? Colors.white : chipTint,
-              ),
+              if (_readOnly)
+                ChipHeaderAction(
+                  'EDIT',
+                  _unlockEditing,
+                  key: const Key('receipt-edit'),
+                  color: Colors.white,
+                )
+              else
+                ChipHeaderAction(
+                  'SAVE',
+                  _saveSplit,
+                  key: const Key('receipt-save'),
+                  color: canSave ? Colors.white : chipTint,
+                ),
             ],
           ),
         ),
@@ -1224,9 +1221,9 @@ class _ReceiptScannerPageState extends State<ReceiptScannerPage> {
               imageBytes: _imageBytes!,
               imageSize: _imageSize!,
               highlights: _highlights,
-              detectedPrices: _detectedPrices,
+              detectedPrices: _readOnly ? const [] : _detectedPrices,
               members: _members,
-              activeTool: _activeTool,
+              activeTool: _readOnly ? const PanTool() : _activeTool,
               selectedHighlightId: _selectedHighlightId,
               currency: widget.currency,
               onAddStroke: _handleAddStroke,
@@ -1295,7 +1292,9 @@ class _ReceiptScannerPageState extends State<ReceiptScannerPage> {
                   ),
                 ),
               ),
-            if (_highlights.isEmpty && _scanStatus == _ScanStatus.done)
+            if (_highlights.isEmpty &&
+                _scanStatus == _ScanStatus.done &&
+                !_readOnly)
               Positioned(
                 left: 0,
                 right: 0,
@@ -1320,7 +1319,28 @@ class _ReceiptScannerPageState extends State<ReceiptScannerPage> {
         ),
       ),
 
-      // Highlighter Palette Toolbar
+      // Highlighter Palette Toolbar (or Read-Only Audit Bar)
+      if (_readOnly)
+        Container(
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+          decoration: const BoxDecoration(
+            color: chipPaper,
+            border: Border(top: BorderSide(color: Color(0xFFE5E0EB))),
+          ),
+          child: const Row(
+            children: [
+              Icon(Icons.lock_outline, size: 16, color: chipAccent),
+              SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  'Audit view · Tap any pill to inspect OCR & split, or EDIT to adjust',
+                  style: TextStyle(color: chipMuted, fontSize: 12),
+                ),
+              ),
+            ],
+          ),
+        )
+      else
       Container(
         padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
         decoration: const BoxDecoration(
@@ -1465,6 +1485,289 @@ class _ReceiptScannerPageState extends State<ReceiptScannerPage> {
       ),
     ],
   );
+}
+
+class _PeopleSheet extends StatefulWidget {
+  const _PeopleSheet({
+    required this.members,
+    required this.canRemoveMember,
+    required this.onAddNames,
+    required this.onRemoveMember,
+  });
+
+  final List<Member> members;
+  final bool Function(Member) canRemoveMember;
+  final List<Member> Function(List<String>) onAddNames;
+  final List<Member> Function(Member) onRemoveMember;
+
+  @override
+  State<_PeopleSheet> createState() => _PeopleSheetState();
+}
+
+class _PeopleSheetState extends State<_PeopleSheet> {
+  final _nameController = TextEditingController();
+  final _nameFocus = FocusNode();
+  late List<Member> _members;
+
+  @override
+  void initState() {
+    super.initState();
+    _members = widget.members;
+  }
+
+  @override
+  void dispose() {
+    _nameController.dispose();
+    _nameFocus.dispose();
+    super.dispose();
+  }
+
+  void _addPeople({bool keepFocus = true}) {
+    final parsed = parsePersonNames(
+      _nameController.text,
+      _members.map((m) => m.name),
+    );
+    if (parsed.added.isEmpty) return;
+    setState(() {
+      _members = widget.onAddNames(parsed.added);
+      _nameController.clear();
+    });
+    if (keepFocus) _nameFocus.requestFocus();
+  }
+
+  void _finish() {
+    if (_nameController.text.trim().isNotEmpty) {
+      _addPeople(keepFocus: false);
+    }
+    Navigator.of(context).pop();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final parsedPreview = parsePersonNames(
+      _nameController.text,
+      _members.map((m) => m.name),
+    ).added;
+
+    return Padding(
+      padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(context).bottom),
+      child: Container(
+        constraints: BoxConstraints(
+          maxHeight: MediaQuery.sizeOf(context).height * 0.78,
+        ),
+        decoration: const BoxDecoration(
+          color: chipPaper,
+          borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+        ),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(20, 14, 12, 12),
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  const Text(
+                    'People',
+                    style: TextStyle(
+                      color: chipInk,
+                      fontSize: 16,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                  IconButton(
+                    icon: const Icon(Icons.close, color: chipMuted),
+                    onPressed: _finish,
+                  ),
+                ],
+              ),
+            ),
+            const Divider(height: 1, color: Color(0xFFE5E0EB)),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 14, 16, 6),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 12),
+                      decoration: BoxDecoration(
+                        color: chipBackground,
+                        borderRadius: BorderRadius.circular(12),
+                        border: Border.all(color: const Color(0xFFD8D0E4)),
+                      ),
+                      child: TextField(
+                        key: const Key('receipt-add-person-input'),
+                        controller: _nameController,
+                        focusNode: _nameFocus,
+                        autofocus: true,
+                        cursorColor: chipAccent,
+                        textCapitalization: TextCapitalization.words,
+                        textInputAction: TextInputAction.done,
+                        style: const TextStyle(color: chipInk, fontSize: 14),
+                        decoration: const InputDecoration(
+                          hintText: 'Alice, Bob, Carol...',
+                          hintStyle: TextStyle(color: Color(0xFF9E9E9E)),
+                          border: InputBorder.none,
+                          contentPadding: EdgeInsets.symmetric(vertical: 11),
+                        ),
+                        onChanged: (_) => setState(() {}),
+                        onSubmitted: (_) => _addPeople(),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  ElevatedButton(
+                    key: const Key('receipt-add-person-submit'),
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: chipAccent,
+                      foregroundColor: Colors.white,
+                      elevation: 0,
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 16,
+                        vertical: 12,
+                      ),
+                      shape: const StadiumBorder(),
+                    ),
+                    onPressed: parsedPreview.isEmpty ? null : _addPeople,
+                    child: Text(
+                      parsedPreview.length > 1
+                          ? 'Add ${parsedPreview.length}'
+                          : 'Add',
+                      style: const TextStyle(
+                        fontSize: 13,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(18, 0, 18, 8),
+              child: Align(
+                alignment: Alignment.centerLeft,
+                child: parsedPreview.length > 1
+                    ? Wrap(
+                        spacing: 6,
+                        runSpacing: 4,
+                        children: [
+                          for (final name in parsedPreview)
+                            Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 8,
+                                vertical: 3,
+                              ),
+                              decoration: BoxDecoration(
+                                color: chipTint,
+                                borderRadius: BorderRadius.circular(999),
+                              ),
+                              child: Text(
+                                '+ $name',
+                                style: const TextStyle(
+                                  color: chipAccentDark,
+                                  fontSize: 11,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                            ),
+                        ],
+                      )
+                    : const Text(
+                        'Separate multiple names with commas',
+                        style: TextStyle(color: chipMuted, fontSize: 11),
+                      ),
+              ),
+            ),
+            Flexible(
+              child: ListView.separated(
+                shrinkWrap: true,
+                padding: const EdgeInsets.fromLTRB(16, 4, 16, 12),
+                itemCount: _members.length,
+                separatorBuilder: (_, _) => const SizedBox(height: 6),
+                itemBuilder: (context, index) {
+                  final member = _members[index];
+                  final canRemove = widget.canRemoveMember(member);
+                  return Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 12,
+                      vertical: 8,
+                    ),
+                    decoration: BoxDecoration(
+                      color: chipBackground,
+                      borderRadius: BorderRadius.circular(12),
+                      border: Border.all(color: const Color(0xFFE5E0EB)),
+                    ),
+                    child: Row(
+                      children: [
+                        Container(
+                          width: 12,
+                          height: 12,
+                          decoration: BoxDecoration(
+                            color: receiptMemberColor(index),
+                            shape: BoxShape.circle,
+                          ),
+                        ),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: Text(
+                            member.name,
+                            style: const TextStyle(
+                              color: chipInk,
+                              fontSize: 14,
+                              fontWeight: FontWeight.w500,
+                            ),
+                          ),
+                        ),
+                        if (canRemove)
+                          InkWell(
+                            borderRadius: BorderRadius.circular(999),
+                            onTap: () => setState(
+                              () => _members = widget.onRemoveMember(member),
+                            ),
+                            child: const Padding(
+                              padding: EdgeInsets.all(4),
+                              child: Icon(
+                                Icons.close,
+                                size: 16,
+                                color: chipMuted,
+                              ),
+                            ),
+                          ),
+                      ],
+                    ),
+                  );
+                },
+              ),
+            ),
+            const Divider(height: 1, color: Color(0xFFE5E0EB)),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 10, 16, 14),
+              child: Align(
+                alignment: Alignment.centerRight,
+                child: ElevatedButton(
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: chipAccent,
+                    foregroundColor: Colors.white,
+                    elevation: 0,
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 24,
+                      vertical: 11,
+                    ),
+                    shape: const StadiumBorder(),
+                  ),
+                  onPressed: _finish,
+                  child: const Text(
+                    'Done',
+                    style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600),
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
 }
 
 class _ModeTab extends StatelessWidget {

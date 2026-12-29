@@ -275,6 +275,28 @@ class _SetupRow extends StatelessWidget {
   );
 }
 
+/// Parses a single or comma-separated list of person names, trimming whitespace
+/// and deduplicating case-insensitively against [existingNames] and within the input.
+({List<String> added, List<String> duplicates}) parsePersonNames(
+  String input,
+  Iterable<String> existingNames,
+) {
+  final seen = {for (final name in existingNames) name.trim().toLowerCase()};
+  final added = <String>[];
+  final duplicates = <String>[];
+  for (final segment in input.split(RegExp(r'[,\n]'))) {
+    final name = segment.trim();
+    if (name.isEmpty) continue;
+    final key = name.toLowerCase();
+    if (seen.add(key)) {
+      added.add(name);
+    } else {
+      duplicates.add(name);
+    }
+  }
+  return (added: added, duplicates: duplicates);
+}
+
 class PeoplePage extends StatefulWidget {
   const PeoplePage({
     super.key,
@@ -337,8 +359,8 @@ class _PeoplePageState extends State<PeoplePage> {
   }
 
   void _add({bool keepFocus = false}) {
-    final name = _name.text.trim();
-    if (name.isEmpty) {
+    final raw = _name.text.trim();
+    if (raw.isEmpty) {
       if (!widget.creating) {
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(content: Text('This person needs a name')),
@@ -346,24 +368,27 @@ class _PeoplePageState extends State<PeoplePage> {
       }
       return;
     }
-    if ([
-      ...widget.existing,
-      ..._added,
-    ].any((member) => member.name.toLowerCase() == name.toLowerCase())) {
+    final parsed = parsePersonNames(raw, [
+      ...widget.existing.map((m) => m.name),
+      ..._added.map((m) => m.name),
+    ]);
+    if (parsed.added.isEmpty) {
       chipNotice(
         context,
-        'Another person with this name already exists in this group',
+        parsed.duplicates.length > 1
+            ? 'Those people already exist in this group'
+            : 'Another person with this name already exists in this group',
         title: 'Duplicate name',
       );
       return;
     }
-    final person = Member(newId(), name);
+    final people = [for (final name in parsed.added) Member(newId(), name)];
     if (!widget.creating) {
-      Navigator.pop(context, [person]);
+      Navigator.pop(context, people);
       return;
     }
     setState(() {
-      _added.add(person);
+      _added.addAll(people);
       _name.clear();
     });
     if (!keepFocus) _focus.unfocus();
@@ -373,12 +398,20 @@ class _PeoplePageState extends State<PeoplePage> {
   Widget build(BuildContext context) {
     if (!widget.creating) return _newPersonForm();
     final typed = _name.text.trim();
+    final preview = typed.isEmpty
+        ? const <String>[]
+        : parsePersonNames(typed, [
+            ...widget.existing.map((m) => m.name),
+            ..._added.map((m) => m.name),
+          ]).added;
     return Scaffold(
       backgroundColor: chipAccent,
       appBar: ChipHeader(
         back: true,
         trailing: ChipHeaderAction(
-          typed.isNotEmpty ? 'ADD' : 'CREATE',
+          typed.isNotEmpty
+              ? (preview.length > 1 ? 'ADD ${preview.length}' : 'ADD')
+              : 'CREATE',
           typed.isNotEmpty ? _add : _create,
         ),
       ),
@@ -398,7 +431,7 @@ class _PeoplePageState extends State<PeoplePage> {
               style: const TextStyle(fontSize: 16),
               cursorColor: chipAccent,
               decoration: const InputDecoration(
-                hintText: 'New person',
+                hintText: 'Add names (e.g. Alice, Bob, Carol)',
                 contentPadding: EdgeInsets.symmetric(
                   horizontal: 16,
                   vertical: 16,
@@ -420,16 +453,45 @@ class _PeoplePageState extends State<PeoplePage> {
                     onTap: _add,
                     child: Container(
                       alignment: Alignment.centerLeft,
-                      height: 52,
+                      constraints: const BoxConstraints(minHeight: 52),
                       color: const Color(0xFFEBEBEB),
-                      padding: const EdgeInsets.symmetric(horizontal: 16),
-                      child: Text(
-                        typed,
-                        style: const TextStyle(
-                          fontSize: 16,
-                          fontWeight: FontWeight.w500,
-                        ),
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 16,
+                        vertical: 10,
                       ),
+                      child: preview.length > 1
+                          ? Wrap(
+                              spacing: 6,
+                              runSpacing: 6,
+                              children: [
+                                for (final name in preview)
+                                  Container(
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 10,
+                                      vertical: 4,
+                                    ),
+                                    decoration: BoxDecoration(
+                                      color: chipTint,
+                                      borderRadius: BorderRadius.circular(999),
+                                    ),
+                                    child: Text(
+                                      name,
+                                      style: const TextStyle(
+                                        color: chipAccentDark,
+                                        fontSize: 14,
+                                        fontWeight: FontWeight.w500,
+                                      ),
+                                    ),
+                                  ),
+                              ],
+                            )
+                          : Text(
+                              typed,
+                              style: const TextStyle(
+                                fontSize: 16,
+                                fontWeight: FontWeight.w500,
+                              ),
+                            ),
                     ),
                   ),
                   InkWell(
@@ -470,8 +532,9 @@ class _PeoplePageState extends State<PeoplePage> {
               padding: EdgeInsets.only(top: 24),
               child: Center(
                 child: Text(
-                  'Add all participating persons',
-                  style: TextStyle(color: Colors.white, fontSize: 16),
+                  'Add people one by one or separated by commas',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(color: Colors.white, fontSize: 15),
                 ),
               ),
             ),
@@ -480,45 +543,100 @@ class _PeoplePageState extends State<PeoplePage> {
     );
   }
 
-  Widget _newPersonForm() => Scaffold(
-    appBar: ChipHeader(back: true, trailing: ChipHeaderAction('SAVE', _add)),
-    body: Padding(
-      padding: const EdgeInsets.only(top: 28),
-      child: Material(
-        color: chipPaper,
-        elevation: 1,
-        child: SizedBox(
-          height: 54,
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 16),
-            child: Row(
-              children: [
-                const SizedBox(
-                  width: 122,
-                  child: Text('Name', style: TextStyle(fontSize: 16)),
-                ),
-                Expanded(
-                  child: TextField(
-                    controller: _name,
-                    focusNode: _focus,
-                    autofocus: true,
-                    textCapitalization: TextCapitalization.words,
-                    textInputAction: TextInputAction.done,
-                    style: const TextStyle(fontSize: 16),
-                    cursorColor: chipAccent,
-                    decoration: const InputDecoration(
-                      contentPadding: EdgeInsets.zero,
-                    ),
-                    onSubmitted: (_) => _add(),
-                  ),
-                ),
-              ],
-            ),
-          ),
+  Widget _newPersonForm() {
+    final preview = parsePersonNames(
+      _name.text,
+      widget.existing.map((m) => m.name),
+    ).added;
+    return Scaffold(
+      appBar: ChipHeader(
+        back: true,
+        trailing: ChipHeaderAction(
+          preview.length > 1 ? 'SAVE ${preview.length}' : 'SAVE',
+          _add,
         ),
       ),
-    ),
-  );
+      body: Padding(
+        padding: const EdgeInsets.only(top: 28),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Material(
+              color: chipPaper,
+              elevation: 1,
+              child: SizedBox(
+                height: 54,
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 16),
+                  child: Row(
+                    children: [
+                      const SizedBox(
+                        width: 96,
+                        child: Text('Name', style: TextStyle(fontSize: 16)),
+                      ),
+                      Expanded(
+                        child: TextField(
+                          controller: _name,
+                          focusNode: _focus,
+                          autofocus: true,
+                          textCapitalization: TextCapitalization.words,
+                          textInputAction: TextInputAction.done,
+                          style: const TextStyle(fontSize: 16),
+                          cursorColor: chipAccent,
+                          decoration: const InputDecoration(
+                            hintText: 'Alice, Bob, Carol',
+                            contentPadding: EdgeInsets.zero,
+                          ),
+                          onChanged: (_) => setState(() {}),
+                          onSubmitted: (_) => _add(),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+            const Padding(
+              padding: EdgeInsets.fromLTRB(16, 10, 16, 0),
+              child: Text(
+                'Tip: separate multiple names with commas to add everyone at once.',
+                style: TextStyle(color: chipMuted, fontSize: 12),
+              ),
+            ),
+            if (preview.length > 1)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
+                child: Wrap(
+                  spacing: 6,
+                  runSpacing: 6,
+                  children: [
+                    for (final name in preview)
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 10,
+                          vertical: 5,
+                        ),
+                        decoration: BoxDecoration(
+                          color: chipTint,
+                          borderRadius: BorderRadius.circular(999),
+                        ),
+                        child: Text(
+                          name,
+                          style: const TextStyle(
+                            color: chipAccentDark,
+                            fontSize: 13,
+                            fontWeight: FontWeight.w500,
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
 }
 
 Future<String?> editGroupName(BuildContext context, String current) =>
@@ -590,6 +708,7 @@ Future<ExpenseGroup?> convertGroupCurrency(
         exchangeRate: rate,
         category: entry.category,
         note: entry.note,
+        receipt: entry.receipt,
       ),
     );
   }

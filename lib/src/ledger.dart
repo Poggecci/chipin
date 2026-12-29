@@ -2,6 +2,8 @@ import 'dart:math';
 
 import 'package:intl/intl.dart';
 
+import 'receipt_model.dart' show ReceiptRecord;
+
 enum EntryKind { expense, payment }
 
 enum SplitMode { shares, amounts }
@@ -29,6 +31,7 @@ final class LedgerEntry {
     this.category = '',
     this.note = '',
     this.createdAt,
+    this.receipt,
   }) : paidBy = Map.unmodifiable(paidBy),
        beneficiaries = Map.unmodifiable(beneficiaries);
 
@@ -43,6 +46,7 @@ final class LedgerEntry {
   final String category;
   final String note;
   final DateTime? createdAt;
+  final ReceiptRecord? receipt;
 
   /// Contributions in the transaction currency's minor units.
   final Map<String, int> paidBy;
@@ -66,9 +70,11 @@ final class ExpenseGroup {
     Iterable<String> categories = const [],
     this.isExample = false,
     this.photo,
+    Map<String, String> receiptImages = const {},
   }) : members = List.unmodifiable(members),
        entries = List.unmodifiable(entries),
-       categories = List.unmodifiable(categories);
+       categories = List.unmodifiable(categories),
+       receiptImages = Map.unmodifiable(receiptImages);
 
   final String id;
   final String name;
@@ -79,6 +85,9 @@ final class ExpenseGroup {
   final bool isExample;
   final String? photo;
 
+  /// Deduplicated receipt photo data URLs keyed by [ReceiptRecord.imageId].
+  final Map<String, String> receiptImages;
+
   ExpenseGroup copyWith({
     String? name,
     String? currency,
@@ -87,6 +96,7 @@ final class ExpenseGroup {
     Iterable<String>? categories,
     String? photo,
     bool removePhoto = false,
+    Map<String, String>? receiptImages,
   }) => ExpenseGroup(
     id: id,
     name: name ?? this.name,
@@ -96,7 +106,13 @@ final class ExpenseGroup {
     categories: categories ?? this.categories,
     isExample: isExample,
     photo: removePhoto ? null : photo ?? this.photo,
+    receiptImages: receiptImages ?? this.receiptImages,
   );
+
+  ExpenseGroup withReceiptImage(String imageId, String dataUrl) {
+    if (receiptImages[imageId] == dataUrl) return this;
+    return copyWith(receiptImages: {...receiptImages, imageId: dataUrl});
+  }
 
   String nameOf(String id) =>
       members.where((member) => member.id == id).firstOrNull?.name ?? '';

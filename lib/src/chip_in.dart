@@ -128,6 +128,7 @@ class _HomeState extends State<_Home> {
       splitMode: SplitMode.amounts,
       exchangeRate: '1',
       note: result.note,
+      receipt: result.receipt,
     );
     final group = ExpenseGroup(
       id: newId(),
@@ -135,6 +136,10 @@ class _HomeState extends State<_Home> {
       currency: result.currency,
       members: result.members,
       entries: [entry],
+      receiptImages: {
+        if (result.receipt.imageId != null && result.imageDataUrl != null)
+          result.receipt.imageId!: result.imageDataUrl!,
+      },
     );
     await _save(group);
   }
@@ -321,8 +326,16 @@ class _HomeState extends State<_Home> {
       splitMode: SplitMode.amounts,
       exchangeRate: '1',
       note: result.note,
+      receipt: result.receipt,
     );
-    await _save(current.copyWith(members: mergedMembers).withEntry(entry));
+    var updated = current.copyWith(members: mergedMembers).withEntry(entry);
+    if (result.receipt.imageId != null && result.imageDataUrl != null) {
+      updated = updated.withReceiptImage(
+        result.receipt.imageId!,
+        result.imageDataUrl!,
+      );
+    }
+    await _save(updated);
   }
 
   Future<void> _entry(

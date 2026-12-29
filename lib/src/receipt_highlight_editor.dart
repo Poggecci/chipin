@@ -13,6 +13,7 @@ Future<void> showReceiptHighlightEditor(
   required String currency,
   required ValueChanged<ReceiptHighlight> onUpdate,
   required VoidCallback onDelete,
+  bool readOnly = false,
 }) => showModalBottomSheet<void>(
   context: context,
   isScrollControlled: true,
@@ -21,6 +22,7 @@ Future<void> showReceiptHighlightEditor(
     initial: highlight,
     members: members,
     currency: currency,
+    readOnly: readOnly,
     onUpdate: onUpdate,
     onDelete: () {
       onDelete();
@@ -36,6 +38,7 @@ class _HighlightEditorSheet extends StatefulWidget {
     required this.currency,
     required this.onUpdate,
     required this.onDelete,
+    this.readOnly = false,
   });
 
   final ReceiptHighlight initial;
@@ -43,6 +46,7 @@ class _HighlightEditorSheet extends StatefulWidget {
   final String currency;
   final ValueChanged<ReceiptHighlight> onUpdate;
   final VoidCallback onDelete;
+  final bool readOnly;
 
   @override
   State<_HighlightEditorSheet> createState() => _HighlightEditorSheetState();
@@ -210,7 +214,9 @@ class _HighlightEditorSheetState extends State<_HighlightEditorSheet> {
                         Text(
                           _h.label?.isNotEmpty == true
                               ? _h.label!
-                              : 'Edit highlight',
+                              : (widget.readOnly
+                                    ? 'Highlight details'
+                                    : 'Edit highlight'),
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                           style: const TextStyle(
@@ -219,14 +225,47 @@ class _HighlightEditorSheetState extends State<_HighlightEditorSheet> {
                             fontWeight: FontWeight.w600,
                           ),
                         ),
-                        if (_h.ocrRawText?.isNotEmpty == true)
-                          Text(
-                            'Detected: ${_h.ocrRawText}',
-                            style: const TextStyle(
-                              color: chipMuted,
-                              fontSize: 12,
+                        const SizedBox(height: 3),
+                        Wrap(
+                          spacing: 6,
+                          runSpacing: 4,
+                          crossAxisAlignment: WrapCrossAlignment.center,
+                          children: [
+                            Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 7,
+                                vertical: 2,
+                              ),
+                              decoration: BoxDecoration(
+                                color: _h.ocrStatus == HighlightOcrStatus.manual
+                                    ? const Color(0xFFFEF3C7)
+                                    : const Color(0xFFDCFCE7),
+                                borderRadius: BorderRadius.circular(999),
+                              ),
+                              child: Text(
+                                _h.ocrStatus == HighlightOcrStatus.manual
+                                    ? 'Manually edited'
+                                    : 'OCR detected',
+                                style: TextStyle(
+                                  color:
+                                      _h.ocrStatus == HighlightOcrStatus.manual
+                                      ? const Color(0xFFB45309)
+                                      : const Color(0xFF15803D),
+                                  fontSize: 10,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
                             ),
-                          ),
+                            if (_h.ocrRawText?.isNotEmpty == true)
+                              Text(
+                                'Raw: ${_h.ocrRawText}',
+                                style: const TextStyle(
+                                  color: chipMuted,
+                                  fontSize: 12,
+                                ),
+                              ),
+                          ],
+                        ),
                       ],
                     ),
                   ),
@@ -278,7 +317,8 @@ class _HighlightEditorSheetState extends State<_HighlightEditorSheet> {
                           Expanded(
                             child: TextField(
                               controller: _amountController,
-                              autofocus: _h.amount == null,
+                              readOnly: widget.readOnly,
+                              autofocus: !widget.readOnly && _h.amount == null,
                               cursorColor: chipAccent,
                               keyboardType:
                                   const TextInputType.numberWithOptions(
@@ -339,7 +379,9 @@ class _HighlightEditorSheetState extends State<_HighlightEditorSheet> {
                                   HighlightRole.tip => receiptTipColor,
                                   _ => chipAccent,
                                 },
-                                onTap: () => _changeRole(role),
+                                onTap: widget.readOnly
+                                    ? () {}
+                                    : () => _changeRole(role),
                               ),
                             ),
                           ),
@@ -367,7 +409,9 @@ class _HighlightEditorSheetState extends State<_HighlightEditorSheet> {
                               name: member.name,
                               color: receiptMemberColor(index),
                               selected: _h.assignees.contains(member.id),
-                              onTap: () => _toggleMember(member.id),
+                              onTap: widget.readOnly
+                                  ? () {}
+                                  : () => _toggleMember(member.id),
                             ),
                         ],
                       ),
@@ -413,7 +457,9 @@ class _HighlightEditorSheetState extends State<_HighlightEditorSheet> {
                                           (ItemSplitMode.exact, 'Exact'),
                                         ])
                                           GestureDetector(
-                                            onTap: () => _changeSplitMode(mode),
+                                            onTap: widget.readOnly
+                                                ? null
+                                                : () => _changeSplitMode(mode),
                                             child: Container(
                                               padding:
                                                   const EdgeInsets.symmetric(
@@ -521,22 +567,25 @@ class _HighlightEditorSheetState extends State<_HighlightEditorSheet> {
               child: Row(
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
-                  TextButton.icon(
-                    onPressed: widget.onDelete,
-                    icon: const Icon(
-                      Icons.delete_outline,
-                      size: 18,
-                      color: Color(0xFFE00000),
-                    ),
-                    label: const Text(
-                      'Delete',
-                      style: TextStyle(
+                  if (!widget.readOnly)
+                    TextButton.icon(
+                      onPressed: widget.onDelete,
+                      icon: const Icon(
+                        Icons.delete_outline,
+                        size: 18,
                         color: Color(0xFFE00000),
-                        fontSize: 13,
-                        fontWeight: FontWeight.w600,
                       ),
-                    ),
-                  ),
+                      label: const Text(
+                        'Delete',
+                        style: TextStyle(
+                          color: Color(0xFFE00000),
+                          fontSize: 13,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    )
+                  else
+                    const SizedBox.shrink(),
                   ElevatedButton(
                     style: ElevatedButton.styleFrom(
                       backgroundColor: chipAccent,
@@ -549,9 +598,9 @@ class _HighlightEditorSheetState extends State<_HighlightEditorSheet> {
                       shape: const StadiumBorder(),
                     ),
                     onPressed: () => Navigator.of(context).pop(),
-                    child: const Text(
-                      'Done',
-                      style: TextStyle(
+                    child: Text(
+                      widget.readOnly ? 'Close' : 'Done',
+                      style: const TextStyle(
                         fontSize: 14,
                         fontWeight: FontWeight.w600,
                       ),
@@ -592,7 +641,7 @@ class _HighlightEditorSheetState extends State<_HighlightEditorSheet> {
               style: const TextStyle(color: chipInk, fontSize: 13),
             ),
           ),
-          if (_h.splitMode == ItemSplitMode.ratio) ...[
+          if (_h.splitMode == ItemSplitMode.ratio && !widget.readOnly) ...[
             _StepperButton(
               label: '−',
               onTap: () => _updateShare(memberId, max(0, ratioVal - 1)),
@@ -616,7 +665,8 @@ class _HighlightEditorSheetState extends State<_HighlightEditorSheet> {
               onTap: () => _updateShare(memberId, ratioVal + 1),
             ),
             const SizedBox(width: 8),
-          ] else if (_h.splitMode == ItemSplitMode.exact) ...[
+          ] else if (_h.splitMode == ItemSplitMode.exact &&
+              !widget.readOnly) ...[
             SizedBox(
               width: 72,
               child: TextField(

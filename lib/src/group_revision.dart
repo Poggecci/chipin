@@ -57,8 +57,26 @@ final class GroupProjection {
               patch.entries.hasOrder() ? patch.entries.order.values : null,
             )
           : null,
+      receiptImages: patch.hasReceiptImages()
+          ? _applyReceiptImages(group.receiptImages, patch.receiptImages)
+          : null,
     );
   }
+}
+
+Map<String, String> _applyReceiptImages(
+  Map<String, String> current,
+  pb.ReceiptImageChanges changes,
+) {
+  final updated = Map<String, String>.of(current);
+  for (final id in changes.remove) {
+    updated.remove(id);
+  }
+  for (final image in changes.upsert) {
+    final decoded = decodeReceiptImage(image);
+    updated[decoded.key] = decoded.value;
+  }
+  return updated;
 }
 
 Iterable<T> _applyItems<T>(
@@ -126,6 +144,15 @@ pb.GroupPatch groupPatch(ExpenseGroup before, ExpenseGroup after) {
     (e) => e.id,
     encodeEntry,
   );
+  final receiptImagesUpsert = <pb.ReceiptImage>[];
+  for (final item in after.receiptImages.entries) {
+    if (before.receiptImages[item.key] != item.value) {
+      receiptImagesUpsert.add(encodeReceiptImage(item.key, item.value));
+    }
+  }
+  final receiptImagesRemove = before.receiptImages.keys
+      .where((id) => !after.receiptImages.containsKey(id))
+      .toList();
   return pb.GroupPatch(
     name: before.name != after.name ? after.name : null,
     currency: before.currency != after.currency ? after.currency : null,
@@ -155,6 +182,13 @@ pb.GroupPatch groupPatch(ExpenseGroup before, ExpenseGroup after) {
             upsert: entries.upsert,
             remove: entries.remove,
             order: entries.order,
+          ),
+    receiptImages:
+        receiptImagesUpsert.isEmpty && receiptImagesRemove.isEmpty
+        ? null
+        : pb.ReceiptImageChanges(
+            upsert: receiptImagesUpsert,
+            remove: receiptImagesRemove,
           ),
   );
 }

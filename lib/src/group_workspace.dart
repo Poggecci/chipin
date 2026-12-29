@@ -403,6 +403,8 @@ class EntryList extends StatelessWidget {
                       child: Center(
                         child: isPayment
                             ? const ChipLineIcon(ChipLineGlyph.arrow)
+                            : entry.receipt != null && entry.category.isEmpty
+                            ? const ChipLineIcon(ChipLineGlyph.receipt)
                             : entry.category.isEmpty ||
                                   entry.category == 'Groceries'
                             ? const ChipLineIcon(ChipLineGlyph.basket)
